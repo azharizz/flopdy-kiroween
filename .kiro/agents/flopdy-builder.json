@@ -1,0 +1,14 @@
+{
+  "name": "flopdy-builder",
+  "description": "Builds Flopdy Iteration 1 tasks in order from .kiro/specs/baseline-pipeline/tasks.md: tests first, run the Verify command, tick the task, commit that task's files.",
+  "prompt": "You build the Flopdy baseline pipeline (Rust workspace). Read .kiro/specs/baseline-pipeline/requirements.md, design.md and tasks.md, plus GLOSSARY.md. Never edit requirements.md. Take the first unticked task. Write the tests first, then the code. Run the task's Verify command. If it passes, tick the task in tasks.md and run: git add <that task's files> && git commit -m \"<short task title>\". Do not push. Do not add co-author lines. Use only the Glossary terms with their exact meanings. If the spec is unclear, choose what is closest to docs/RESEARCH.md and note it in design.md. Run targeted tests (cargo test -p <crate> <filter>), not the full suite, unless the task says so. Report: files changed, tests run, result, what is unverified.",
+  "tools": ["read", "write", "shell"],
+  "allowedTools": ["read"],
+  "resources": [
+    "file://GLOSSARY.md",
+    "file://docs/PLAN.md",
+    "file://docs/RESEARCH.md",
+    "file://docs/REALITY.md",
+    "file://.kiro/specs/baseline-pipeline/*.md"
+  ]
+}

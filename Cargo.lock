@@ -470,6 +470,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "fatfs",
+ "flate2",
  "flopdy-codec",
  "image",
  "imgref",

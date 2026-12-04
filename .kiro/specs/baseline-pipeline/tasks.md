@@ -58,10 +58,10 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - [x] 7.3 Run the reader JS in Node against a sample payload if `node` exists (decode check).
   - Verify: `cargo test -p flopdy reader_template`
 
-- [ ] 8. Packer
-  - [ ] 8.1 Tests first: properties 12 to 16 with a `PictureSource` test double; unknown pipeline; formula file not read.
+- [x] 8. Packer
+  - [x] 8.1 Tests first: properties 12 to 16 with a `PictureSource` test double; unknown pipeline; formula file not read.
     - _Requirements: 7.1 to 7.19, 8.1 to 8.4_
-  - [ ] 8.2 Implement `pack.rs` (`baseline`, zopfli, base64, JSON data, `render`, stats, cluster model re-check).
+  - [x] 8.2 Implement `pack.rs` (`baseline`, zopfli, base64, JSON data, `render`, stats, cluster model re-check).
   - Verify: `cargo test -p flopdy pack`
 
 - [ ] 9. Bench command

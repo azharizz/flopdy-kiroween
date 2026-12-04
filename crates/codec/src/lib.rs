@@ -4,23 +4,29 @@
 //! code therefore runs natively and as `wasm32-unknown-unknown` with identical
 //! results.
 //!
-//! Stream: magic `FCM1`, original length (LEB128), arithmetic-coded payload,
+//! Stream: magic `FCM2`, original length (LEB128), arithmetic-coded payload,
 //! CRC-32 of the original bytes (4 bytes, little endian).
 //!
-//! Model: bitwise prediction. Six hashed contexts (orders 1, 2, 3, 4, 6 and the
-//! current word) each map to a 12-bit adaptive probability. A logistic mixer
-//! (weight set chosen by the partial byte) combines them, one APM keyed on the
-//! previous byte refines the result, and a 32-bit binary arithmetic coder
-//! writes it.
+//! Model: bitwise prediction. Eight hashed contexts (orders 1, 2, 3, 4, 6, the
+//! current word, the word pair, and a sparse order-3 context) each map to a
+//! 12-bit adaptive probability (2^22 slots each), and a match model predicts
+//! the next bit from the longest recent repeat of the last 5 bytes. Two
+//! logistic mixers (weight sets chosen by the partial byte, and by the match
+//! length) are averaged, one APM keyed on the previous byte refines the
+//! result, and a 32-bit binary arithmetic coder writes it. Iteration 2 (FCM2)
+//! added the last three contexts' worth of model: word pair, sparse context,
+//! match model, second mixer and larger tables; FCM1 streams are not readable.
 
 pub mod bitmap;
 
-const MAGIC: &[u8; 4] = b"FCM1";
+const MAGIC: &[u8; 4] = b"FCM2";
 /// Largest original length `decode` accepts (2^28 bytes).
 pub const MAX_LEN: usize = 1 << 28;
-const N_CTX: usize = 6;
-const N_IN: usize = N_CTX + 1; // contexts plus a bias input
-const TABLE_BITS: u32 = 20;
+const N_CTX: usize = 8;
+const N_IN: usize = N_CTX + 2; // contexts, the match model and a bias input
+const MM_BITS: u32 = 20;
+const MM_MIN: usize = 5;
+const TABLE_BITS: u32 = 22;
 const COUNT_LIMIT: u16 = 10;
 
 /// Why `decode` refused its input.
@@ -127,6 +133,8 @@ struct Model {
     inputs: [i32; N_IN],
     weights: Vec<i32>,
     wbase: usize,
+    weights2: Vec<i32>,
+    wbase2: usize,
     pmix: i32,
     apm: Vec<u16>,
     apm_idx: usize,
@@ -134,6 +142,16 @@ struct Model {
     c4: u32,
     c8: u32,
     word: u32,
+    prev_word: u32,
+    /// Match model: the byte history, the last position per 5-byte hash, and the current match.
+    hist: Vec<u8>,
+    mm: Vec<u32>,
+    mptr: usize,
+    mlen: usize,
+    /// P(predicted bit is right) per match length bucket, 16 bit.
+    mcount: [u16; 64],
+    mexp: i32,
+    midx: usize,
     /// Probability that the next bit is 1 (12 bit, 1..4095).
     pr: u32,
 }
@@ -153,6 +171,8 @@ impl Model {
             inputs: [0; N_IN],
             weights: vec![(1 << 16) / N_CTX as i32; 256 * N_IN],
             wbase: 0,
+            weights2: vec![(1 << 16) / N_CTX as i32; 3 * 16 * 256 * N_IN / 256],
+            wbase2: 0,
             pmix: 2048,
             apm,
             apm_idx: 0,
@@ -160,6 +180,14 @@ impl Model {
             c4: 0,
             c8: 0,
             word: 0,
+            prev_word: 0,
+            hist: Vec::new(),
+            mm: vec![0; 1 << MM_BITS],
+            mptr: 0,
+            mlen: 0,
+            mcount: [3 << 14; 64],
+            mexp: -1,
+            midx: 0,
             pr: 2048,
         };
         m.predict();
@@ -174,13 +202,29 @@ impl Model {
             let p = (self.tables[i][k] >> 4) as usize;
             self.inputs[i] = self.stretch[p] as i32;
         }
-        self.inputs[N_CTX] = 256;
+        // match model: stretch(P(right)) with the sign of the predicted bit
+        self.mexp = -1;
+        self.inputs[N_CTX] = 0;
+        if self.mlen > 0 {
+            let pb = self.hist[self.mptr] as u32 | 256;
+            let nb = 32 - c0.leading_zeros() - 1; // bits of this byte already known
+            if pb >> (8 - nb) == c0 {
+                let bit = (pb >> (7 - nb)) & 1;
+                self.mexp = bit as i32;
+                self.midx = self.mlen.min(63);
+                let st = self.stretch[(self.mcount[self.midx] >> 4) as usize] as i32;
+                self.inputs[N_CTX] = if bit == 1 { st } else { -st };
+            }
+        }
+        self.inputs[N_CTX + 1] = 256;
         self.wbase = c0 as usize * N_IN;
-        let mut dot = 0i64;
+        self.wbase2 = ((self.mlen.min(15) * 3 + (self.mexp + 1) as usize) * 1) * N_IN;
+        let (mut dot, mut dot2) = (0i64, 0i64);
         for i in 0..N_IN {
             dot += self.inputs[i] as i64 * self.weights[self.wbase + i] as i64;
+            dot2 += self.inputs[i] as i64 * self.weights2[self.wbase2 + i] as i64;
         }
-        let s = ((dot >> 16) as i32).clamp(-2047, 2047);
+        let s = (((dot + dot2) >> 17) as i32).clamp(-2047, 2047);
         self.pmix = squash(s);
         // APM keyed on the previous byte and the partial byte.
         let pos = s + 2048;
@@ -190,6 +234,37 @@ impl Model {
         let a = &self.apm[ctx * 33..];
         let pa = (a[lo] as u32 * (128 - wt) + a[lo + 1] as u32 * wt) >> 11;
         self.pr = ((self.pmix as u32 + 3 * pa + 2) >> 2).clamp(1, 4095);
+    }
+
+    /// Called at each byte boundary: extends or looks up the match.
+    fn match_byte(&mut self, c: u8) {
+        self.hist.push(c);
+        let n = self.hist.len();
+        if self.mlen > 0 {
+            self.mlen += 1;
+            self.mptr += 1;
+        }
+        if n >= MM_MIN {
+            let mut h = 0u32;
+            for &b in &self.hist[n - MM_MIN..] {
+                h = hash(h, b as u32 + 1);
+            }
+            let slot = (h >> (32 - MM_BITS)) as usize;
+            if self.mlen == 0 {
+                let cand = self.mm[slot] as usize;
+                if cand > 0 {
+                    let mut l = 0;
+                    while l < 32 && l < cand && self.hist[cand - 1 - l] == self.hist[n - 1 - l] {
+                        l += 1;
+                    }
+                    if l >= MM_MIN {
+                        self.mlen = l;
+                        self.mptr = cand;
+                    }
+                }
+            }
+            self.mm[slot] = n as u32;
+        }
     }
 
     fn update(&mut self, bit: u32) {
@@ -202,9 +277,18 @@ impl Model {
             }
             *v = (p.clamp(1, 4095) as u16) << 4 | n;
         }
+        if self.mexp >= 0 {
+            let v = &mut self.mcount[self.midx];
+            let hit = (self.mexp as u32 == bit) as i32;
+            *v = (*v as i32 + (((hit << 16) - hit - *v as i32) >> 6)).clamp(64, 65535 - 64) as u16;
+            if hit == 0 {
+                self.mlen = 0;
+            }
+        }
         let err = (((bit as i32) << 12) - self.pmix) * 7;
         for i in 0..N_IN {
             self.weights[self.wbase + i] += (self.inputs[i] * err + 0x8000) >> 16;
+            self.weights2[self.wbase2 + i] += (self.inputs[i] * err + 0x8000) >> 16;
         }
         let a = &mut self.apm[self.apm_idx];
         *a = (*a as i32 + ((((bit << 16) as i32) - *a as i32) >> 6)) as u16;
@@ -213,11 +297,15 @@ impl Model {
         if self.c0 >= 256 {
             let c = self.c0 & 255;
             self.c0 = 1;
+            self.match_byte(c as u8);
             self.c8 = self.c8 << 8 | self.c4 >> 24;
             self.c4 = self.c4 << 8 | c;
             if (c as u8).is_ascii_alphanumeric() {
                 self.word = hash(self.word, (c as u8).to_ascii_lowercase() as u32 + 1);
             } else {
+                if self.word != 0 {
+                    self.prev_word = self.word;
+                }
                 self.word = 0;
             }
             let c4 = self.c4;
@@ -228,6 +316,8 @@ impl Model {
                 hash(c4, 3),
                 hash(c4, self.c8 & 0xffff) ^ 5,
                 hash(self.word, c4 & 0xff).wrapping_add(6),
+                hash(self.word ^ self.prev_word.rotate_left(7), 7),
+                hash(c4 & 0xffff_ff00, 8),
             ];
         }
         self.predict();

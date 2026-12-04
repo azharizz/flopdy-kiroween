@@ -554,3 +554,17 @@ Consequence for the targets: the maths Disk gains nothing from the Fine_Split, s
 - `container::parse_refs` returns the text and the Refs; `strip_refs` is its first half. Dense numbering of picture ids is the Packer's job (task 9).
 
 Measured after the code (task 4.3, `ingest_real_fine_counts`): Science **169** Fine_Sections (55 chapters), Maths **96** (96 chapters). Science is at the top of the predicted 161 to 169 and equals the prototype's 169. The joined Fine_Sections equal the chapter text for every chapter on both Disks, and words and picture counts are equal. Content after a chapter div (outside it) becomes a Section of its own under Fine; the join check still holds.
+
+#### Implementation notes: task 5 (Codec model FCM2)
+
+The Iteration 1 Codec (`FCM1`) missed the 0.75 gate on the Text_Stream (first ~400,000 bytes of the Fine_Sections, Refs as the Packer will make them): Science 92,474 / 121,881 zopfli gzip = 0.759; Maths 75,489 / 98,361 = 0.767. The model was extended, measured step by step on the two saved streams (`target/tmp/stream-*.bin`), and the magic became `FCM2`:
+
+| Step | Science | Maths |
+|---|---|---|
+| FCM1 (6 contexts, 2^20 slots) | 92,474 | 75,489 |
+| tables 2^22 slots | 90,677 | 73,874 |
+| + word-pair context and a sparse order-3 context (8 contexts) | 89,635 | 71,358 |
+| + match model (last 5 bytes, longest repeat, learned confidence by length) | 87,522 | 64,553 |
+| + second mixer weight set chosen by match length, averaged | **86,338** | **62,986** |
+
+Result: Science 0.708, Maths 0.640 (gzip is zopfli, default 15 iterations). Rejected after trying: counter limit 15 and mixer rate 5 (both slightly worse). Cost: tables take 8 x 2^22 x 2 bytes = 64 MB of memory in the decoder (was 12 MB); encoding 480 KB takes under a second natively. Task 13 re-measures on the real 10% Pack text and records native peak memory. The Iteration 1 Properties 1 to 3 pass unchanged; the golden constants of `tests/golden.rs` were taken again for `FCM2`; the baseline does not use the Codec and its images are identical.

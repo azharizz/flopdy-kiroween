@@ -61,7 +61,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 2.7, 2.9_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy ingest_ && RAYON_NUM_THREADS=2 TMPDIR=$PWD/target/tmp cargo test -p flopdy --release ingest_ -- --ignored && sh scripts/baseline-guard.sh`
 
-- [ ] 5. Codec against gzip on real text (gate before the Decoder_Wasm is committed)
+- [x] 5. Codec against gzip on real text (gate before the Decoder_Wasm is committed)
   - [ ] 5.1 Test first: ignored Property 13 `codec_vs_gzip_*`: build the Text_Stream (Fine_Sections, container functions of task 3, Formula refs as text where the cache and Latex_Check accept, else picture refs) for each Disk, cut at a Section boundary near 400,000 bytes (about the size of the 10% Pack text), and require `codec <= 0.75 x zopfli gzip`. Print both sizes and the ratio.
     - `// Feature: self-opening-disk, Property 13: Codec against gzip on real text`
     - _Requirements: 7.3, 7.4_

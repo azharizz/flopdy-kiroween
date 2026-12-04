@@ -41,7 +41,7 @@ proptest! {
     #[test]
     fn garbage_never_panics(d in prop::collection::vec(any::<u8>(), 0..300)) {
         let _ = decode(&d);
-        let mut with_magic = b"FCM1".to_vec();
+        let mut with_magic = b"FCM2".to_vec();
         with_magic.extend_from_slice(&d);
         let _ = decode(&with_magic);
     }
@@ -72,7 +72,7 @@ fn one_mib_round_trip_and_shrinks_text() {
 fn errors_are_typed() {
     assert_eq!(decode(b"nope....").unwrap_err(), CodecError::BadMagic);
     assert_eq!(decode(b"FC").unwrap_err(), CodecError::Truncated);
-    let mut huge = b"FCM1".to_vec();
+    let mut huge = b"FCM2".to_vec();
     huge.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x0f]);
     huge.extend_from_slice(&[0; 8]);
     assert_eq!(decode(&huge).unwrap_err(), CodecError::LengthTooLarge);

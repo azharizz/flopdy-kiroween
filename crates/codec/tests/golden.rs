@@ -1,5 +1,6 @@
-//! Golden bytes: the `FCM1` output must not change when the arithmetic coder
-//! is factored out (self-opening-disk task 1.2).
+//! Golden bytes of the current stream format. Task 1.2 recorded the `FCM1` values
+//! before the arithmetic coder was factored out (they matched); task 5 changed the
+//! model, the magic became `FCM2`, and these constants were taken again.
 
 use flopdy_codec::{decode, encode};
 
@@ -29,6 +30,6 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-const GOLDEN_EMPTY: &str = "46434d31000000000000000000";
-const GOLDEN_SHORT: &str = "46434d310dc559792a85ef6745274b211d71c82183032db474";
-const GOLDEN_2K: (usize, u64) = (124, 18443759515529982319);
+const GOLDEN_EMPTY: &str = "46434d32000000000000000000";
+const GOLDEN_SHORT: &str = "46434d320dc28ed591961686fe92a15b1f07a814a4032db474";
+const GOLDEN_2K: (usize, u64) = (90, 14374917604423732670);

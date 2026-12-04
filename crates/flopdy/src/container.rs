@@ -405,4 +405,63 @@ mod tests {
         assert_eq!(split_text_stream(&[]).unwrap(), vec![]);
         assert!(split_text_stream(b"no title end").is_err());
     }
+
+    /// Property 13 (task 5), real data: the Codec against max gzip on the Text_Stream.
+    /// Fine_Sections of the Disk, Refs as the Packer will make them (text where the
+    /// cache and the Latex_Check accept, else picture), cut at a Section boundary
+    /// near 400,000 bytes (about the text of a 10% Pack). `-- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    // Feature: self-opening-disk, Property 13: Codec against gzip on real text
+    fn codec_vs_gzip_on_real_text() {
+        use crate::ingest::{benchmark_books, ingest_with, DiskKind, Granularity, PictureKind};
+        use std::collections::HashMap;
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/extracted"));
+        let cache = crate::formula_cache::parse(include_str!("../../../formulas/gr10-maths.tsv")).unwrap();
+        let latex: HashMap<&str, &str> = cache.entries.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let mut failed = Vec::new();
+        for (disk, name) in [(DiskKind::Science, "science"), (DiskKind::Maths, "maths")] {
+            let secs = ingest_with(dir, &benchmark_books(disk), Granularity::Fine).unwrap();
+            let (mut fig_ids, mut pic_ids): (HashMap<String, u32>, HashMap<String, u32>) = Default::default();
+            let mut owned: Vec<(String, String, Vec<Ref>)> = Vec::new();
+            let mut size = 0usize;
+            for s in &secs {
+                let refs: Vec<Ref> = s.pictures.iter().map(|p| match p.kind {
+                    PictureKind::Figure => {
+                        let n = fig_ids.len() as u32;
+                        Ref::Figure(*fig_ids.entry(p.key.clone()).or_insert(n))
+                    }
+                    PictureKind::Formula => {
+                        let stem = p.path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+                        match latex.get(stem) {
+                            Some(t) if !t.is_empty() && crate::latex::check(t.as_bytes()).is_ok() => {
+                                Ref::FormulaText { latex: t.to_string(), block: p.block }
+                            }
+                            _ => {
+                                let n = pic_ids.len() as u32;
+                                Ref::FormulaPic { id: *pic_ids.entry(p.key.clone()).or_insert(n), block: p.block }
+                            }
+                        }
+                    }
+                }).collect();
+                size += s.title.len() + s.text.len() + 1;
+                owned.push((s.title.clone(), s.text.clone(), refs));
+                if size >= 400_000 {
+                    break;
+                }
+            }
+            let ss: Vec<StreamSection> = owned.iter().map(|(t, x, r)| StreamSection { title: t, text: x, refs: r.clone() }).collect();
+            let stream = build_text_stream(&ss).unwrap();
+            let _ = std::fs::write(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/tmp/stream-{name}.bin")), &stream);
+            let codec = flopdy_codec::encode(&stream).len();
+            let mut gz = Vec::new();
+            zopfli::compress(zopfli::Options::default(), zopfli::Format::Gzip, &stream[..], &mut gz).unwrap();
+            let ratio = codec as f64 / gz.len() as f64;
+            eprintln!("{name}: {} Sections, stream {} bytes, codec {codec}, zopfli gzip {}, ratio {ratio:.3}", owned.len(), stream.len(), gz.len());
+            if ratio > 0.75 {
+                failed.push(format!("{name}: codec/gzip = {ratio:.3}"));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:?}");
+    }
 }

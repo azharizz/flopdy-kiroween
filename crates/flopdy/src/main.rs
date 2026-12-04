@@ -1,7 +1,12 @@
+mod bench;
 mod fat;
 mod formula_cache;
 mod img;
 mod ingest;
 mod pack;
 
-fn main() {}
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = bench::cli(&args, &mut std::io::stdout(), &mut std::io::stderr());
+    std::process::exit(code);
+}

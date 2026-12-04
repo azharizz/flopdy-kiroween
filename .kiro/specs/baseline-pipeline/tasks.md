@@ -64,10 +64,10 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - [x] 8.2 Implement `pack.rs` (`baseline`, zopfli, base64, JSON data, `render`, stats, cluster model re-check).
   - Verify: `cargo test -p flopdy pack`
 
-- [ ] 9. Bench command
-  - [ ] 9.1 Tests first: property 17, CLI errors (usage exit 2, unknown pipeline, missing dir).
+- [x] 9. Bench command
+  - [x] 9.1 Tests first: property 17, CLI errors (usage exit 2, unknown pipeline, missing dir).
     - _Requirements: 9.4 to 9.9_
-  - [ ] 9.2 Implement `bench.rs` and `main.rs`.
+  - [x] 9.2 Implement `bench.rs` and `main.rs`.
     - _Requirements: 9.1 to 9.3, 9.6, 9.10, 9.11_
   - Verify: `cargo test -p flopdy bench`
 

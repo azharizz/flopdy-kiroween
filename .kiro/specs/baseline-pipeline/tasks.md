@@ -71,10 +71,10 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
     - _Requirements: 9.1 to 9.3, 9.6, 9.10, 9.11_
   - Verify: `cargo test -p flopdy bench`
 
-- [ ] 10. WASM decoder skeleton
-  - [ ] 10.1 Tests first: host test of `decode_slice` on garbage and valid data.
+- [x] 10. WASM decoder skeleton
+  - [x] 10.1 Tests first: host test of `decode_slice` on garbage and valid data.
     - _Requirements: 10.1, 10.4_
-  - [ ] 10.2 Implement `crates/reader-wasm` exports, README with the size command.
+  - [x] 10.2 Implement `crates/reader-wasm` exports, README with the size command.
     - _Requirements: 10.2, 10.3, 10.5_
   - Verify: `cargo test -p reader-wasm && cargo build -p reader-wasm --target wasm32-unknown-unknown --release && wc -c target/wasm32-unknown-unknown/release/reader_wasm.wasm`
 

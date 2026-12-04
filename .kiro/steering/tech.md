@@ -32,3 +32,14 @@ cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1
 - Property tests carry `// Feature: <spec>, Property N: <title>`; keep `proptest-regressions/` files committed.
 - Everything is deterministic (no clock, ordered output): two bench runs must give identical images.
 - Commits: one per task, no push, no co-author or AI lines.
+
+## Fast runs
+
+1. Write all the code of a task first, then build and test once. No edit-build-test loops.
+2. Use the smallest test that proves the point: a cargo test filter, or one pipeline on one disk,
+   until the task's Verify. Run the whole suite only before a commit.
+3. Put a time limit on every long command (`timeout 600 ...`); real-data runs use
+   `RAYON_NUM_THREADS=2`. Never re-run a slow step to change its output: save the output to
+   `target/tmp` and read that.
+4. Reuse built artifacts and caches (`../data/cache`, saved Text_Streams in `target/tmp`) instead
+   of rebuilding them.

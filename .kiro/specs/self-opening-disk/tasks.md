@@ -121,7 +121,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 1.4, 3.1, 3.2, 12.6_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy bench_ && sh scripts/baseline-guard.sh` (the ignored read-back tests run per Pipeline in task 13 with `RAYON_NUM_THREADS=2`)
 
-- [ ] 12. Docs, steering and hook
+- [x] 12. Docs, steering and hook
   - [ ] 12.1 Update `formulas/README.md` (names are file stems; read by `2a`, `2b`, `2c`, not by the baseline; the Latex_Subset and how to add a reading; the review step for new lines). Update `.kiro/steering/structure.md` (new files: `container.rs`, `page.rs`, `read.rs`, `latex.rs`, `bitmap.rs`, `open.html`, `reader.wasm`, `build-reader.sh`, `baseline-guard.sh`, `browser-smoke.sh`, examples) and `.kiro/steering/disk-budget.md` (the root file rule per Pipeline: `baseline` `OPEN.HTM` + `I/`; `2a`, `2b` `OPEN.HTM`; `2c` `DATA.FLP`; the 51,200-byte rule is for `builtin.html` only; `open.html` size is a report line). Update `scripts/disk-budget-check.sh`: also report `reader/open.html`, and skip the bench for saves of `reader/reader.wasm`. Check `.kiro/hooks/disk-budget-check.json` still matches the files it watches.
     - _Requirements: 10.10, 15.1_
   - [ ] 12.2 Add to `GLOSSARY.md` the terms Container, Fine Section and Escape key, only if they appear in `docs/BENCHMARKS.md` after task 13 (decide at the end of task 13; if they do, this step is a follow-up commit named "Glossary: Iteration 2 terms").

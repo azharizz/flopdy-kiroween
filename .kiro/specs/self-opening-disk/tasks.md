@@ -111,7 +111,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy read_`
   - PENDING HUMAN: open the written page in a browser.
 
-- [ ] 11. Bench for the new Pipelines
+- [x] 11. Bench for the new Pipelines
   - [ ] 11.1 Tests first: Property 15 (V2 cells and the sum Reader + Text + Figures + Formulas = file length; baseline table text unchanged), CLI: `1` exits 2 and lists `baseline, 2a, 2b, 2c`, missing arguments, missing dir; note-line format. Names start with `bench_`.
     - `// Feature: self-opening-disk, Property 15: Bench cells and baseline stability`
     - _Requirements: 1.2, 1.3, 1.7, 13.1 to 13.6_

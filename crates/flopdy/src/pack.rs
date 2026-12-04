@@ -61,6 +61,8 @@ pub struct Pack {
     /// Escape_Key and escape overhead of `OPEN.HTM` (`2a`, `2b`).
     pub escape_key: Option<u8>,
     pub escape_overhead: usize,
+    /// Length of the Container (the Payload before XOR and escaping).
+    pub payload_bytes: usize,
     /// Codec and zopfli sizes of the final Text_Stream (`2b`, `2c`).
     pub codec_bytes: Option<usize>,
     pub zopfli_bytes: Option<usize>,
@@ -266,6 +268,7 @@ pub fn baseline(
         distinct_latex: 0,
         escape_key: None,
         escape_overhead: 0,
+        payload_bytes: 0,
         codec_bytes: None,
         zopfli_bytes: None,
     })
@@ -355,6 +358,7 @@ struct Built {
     formulas_b: usize,
     key: Option<u8>,
     overhead: usize,
+    payload: usize,
     stats: Vec<SectionStat>,
     formulas_text: usize,
     distinct_latex: usize,
@@ -456,6 +460,7 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
         pngs,
     };
     let container = container::build(&parts);
+    let payload = container.len();
     let (file, key, overhead) = if kind == Kind::C {
         (container, None, 0)
     } else {
@@ -468,6 +473,7 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
         formulas_b,
         key,
         overhead,
+        payload,
         stats,
         formulas_text,
         distinct_latex: latex_set.len(),
@@ -541,6 +547,7 @@ fn single_file(
         distinct_latex: b.distinct_latex,
         escape_key: b.key,
         escape_overhead: b.overhead,
+        payload_bytes: b.payload,
         codec_bytes,
         zopfli_bytes: zopfli_len,
     })
@@ -893,6 +900,9 @@ mod tests {
                 prop_assert!(pack.files.pics.is_empty());
                 prop_assert_eq!(pack.files.root[0].0.as_str(), if name == "2c" { "DATA.FLP" } else { "OPEN.HTM" });
                 prop_assert_eq!(pack.used_clusters, pack.files.root[0].1.len().div_ceil(512));
+                // Property 15: Reader + Text + Figures + Formulas = file length
+                prop_assert_eq!(pack.reader_bytes + pack.text_bytes + pack.figures_bytes + pack.formulas_bytes, pack.files.root[0].1.len());
+                prop_assert_eq!(pack.sections.iter().map(|s| s.figure_bytes).sum::<usize>(), pack.figures_bytes);
                 if k < secs.len() {
                     let more = run(name, &secs[..=k], &enc, &assets(&f), big_budget(usize::MAX)).unwrap();
                     prop_assert!(more.used_clusters > b, "{} fits with Section {}", name, k);

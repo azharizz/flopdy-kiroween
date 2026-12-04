@@ -218,7 +218,29 @@ pub(crate) fn read_payload(page: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
+/// Runs a Node script. A missing `node` fails the test unless `FLOPDY_SKIP_NODE=1`.
+pub(crate) fn run_node(args: &[&str]) {
+    match std::process::Command::new("node").args(args).output() {
+        Ok(o) => assert!(
+            o.status.success(),
+            "node {args:?} failed:\n{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if std::env::var("FLOPDY_SKIP_NODE").as_deref() == Ok("1") {
+                eprintln!("note: node is not installed; this check was skipped (FLOPDY_SKIP_NODE=1)");
+            } else {
+                panic!("node is not installed: install it, or set FLOPDY_SKIP_NODE=1 to skip the JavaScript checks");
+            }
+        }
+        Err(e) => panic!("cannot run node: {e}"),
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::run_node;
     use super::*;
     use proptest::prelude::*;
 
@@ -416,26 +438,6 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    /// Runs a Node script. A missing `node` fails the test unless `FLOPDY_SKIP_NODE=1`.
-    pub(crate) fn run_node(args: &[&str]) {
-        match std::process::Command::new("node").args(args).output() {
-            Ok(o) => assert!(
-                o.status.success(),
-                "node {args:?} failed:\n{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if std::env::var("FLOPDY_SKIP_NODE").as_deref() == Ok("1") {
-                    eprintln!("note: node is not installed; this check was skipped (FLOPDY_SKIP_NODE=1)");
-                } else {
-                    panic!("node is not installed: install it, or set FLOPDY_SKIP_NODE=1 to skip the JavaScript checks");
-                }
-            }
-            Err(e) => panic!("cannot run node: {e}"),
-        }
     }
 
     const OPEN_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/open_check.js");

@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flopdy: a textbook on a floppy disk</title>
+<meta name="description" content="Flopdy carries school textbooks to places with no internet on a 1.44 MB floppy disk, and brings back what the class asks for.">
+<style>
+:root{--paper:#fbf3e0;--card:#fffaf0;--ink:#2b1d3a;--pumpkin:#e8731a;--pumpkin-d:#b4520a;--witch:#4b2a6b;--slime:#6aa82e;--line:#d9c9a8}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:18px/1.55 Georgia,"Times New Roman",serif}
+a{color:var(--witch)}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--slime);outline-offset:2px}
+header,section,footer{max-width:62rem;margin:0 auto;padding:1.5rem 1rem}
+h1,h2,h3,.btn,button,select,summary,th{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:clamp(2.4rem,8vw,4rem);margin:.2em 0;color:var(--witch);line-height:1.05}
+h2{color:var(--witch);font-size:1.7rem;margin:0 0 .5em}
+.hero{display:flex;flex-wrap:wrap;gap:1.5rem;align-items:center}
+.hero>div{flex:1 1 20rem}
+.lead{font-size:1.25rem;max-width:34rem}
+.btns{display:flex;flex-wrap:wrap;gap:.75rem;margin:1rem 0}
+.btn,button.go{display:inline-block;padding:.75rem 1.2rem;border-radius:.7rem;border:2px solid var(--witch);font-weight:700;font-size:1rem;text-decoration:none;cursor:pointer}
+.btn.primary,button.go{background:var(--pumpkin);color:#1e1230;border-color:var(--pumpkin-d)}
+.btn.second{background:var(--witch);color:#fff}
+.btn:hover,button.go:hover{filter:brightness(1.07)}
+button.go[disabled]{opacity:.55;cursor:wait}
+.floppy{width:min(15rem,60vw);height:auto;flex:0 0 auto}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:1rem;counter-reset:s;padding:0;list-style:none}
+.steps li{background:var(--card);border:2px solid var(--line);border-radius:1rem;padding:1rem 1rem 1rem 3.4rem;position:relative}
+.steps li::before{counter-increment:s;content:counter(s);position:absolute;left:.8rem;top:.8rem;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--witch);color:#fff;font:700 1rem/1.9rem system-ui,sans-serif;text-align:center}
+.steps b{font-family:system-ui,sans-serif;display:block;color:var(--witch)}
+.panel{background:var(--card);border:2px solid var(--line);border-radius:1rem;padding:1rem}
+.tools{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.5rem 0 1rem}
+.tools button,.tools select{font-size:1rem;padding:.45rem .8rem;border-radius:.5rem;border:2px solid var(--witch);background:#fff;color:var(--ink);cursor:pointer}
+#tree{max-height:26rem;overflow:auto;border:1px solid var(--line);border-radius:.6rem;padding:.4rem .6rem;background:#fff}
+#tree details{margin:.15rem 0}
+#tree details details{margin-left:1.2rem}
+#tree summary{cursor:pointer;padding:.15rem 0;font-size:1rem}
+#tree label{cursor:pointer}
+#tree .sec{display:block;margin:.1rem 0 .1rem 2.4rem;font-size:.95rem}
+#tree .n{color:#5b4b6b;font-size:.85rem}
+#pickinfo{font-family:system-ui,sans-serif;margin:.6rem 0}
+.err{color:#7a0f0f;background:#ffe9e4;border:2px solid #b3261e;border-radius:.6rem;padding:.6rem .8rem;font-family:system-ui,sans-serif}
+.track{position:relative;height:5.2rem;margin:1rem 0;border-bottom:3px dashed var(--line)}
+.track span.end{position:absolute;bottom:.2rem;font:700 .9rem system-ui,sans-serif;color:var(--witch)}
+.track .school{left:0}.track .town{right:0}
+.track svg{position:absolute;left:0;bottom:1.4rem;width:4rem;height:4rem}
+.track.run svg{animation:travel 3.2s ease-in-out infinite alternate}
+@keyframes travel{from{left:0}to{left:calc(100% - 4rem)}}
+.result{margin-top:1rem}
+.bar{height:1.2rem;border-radius:.6rem;background:#eadfc6;border:1px solid var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--slime)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.6rem;margin:.8rem 0}
+.stats div{background:#fff;border:1px solid var(--line);border-radius:.6rem;padding:.4rem .6rem;font-family:system-ui,sans-serif}
+.stats b{display:block;font-size:1.3rem;color:var(--witch)}
+.wait{background:#fff3d6;border-left:6px solid var(--pumpkin);padding:.5rem .8rem;border-radius:.4rem;font-family:system-ui,sans-serif}
+table{border-collapse:collapse;width:100%;font-size:.95rem;background:var(--card)}
+th,td{border:1px solid var(--line);padding:.4rem .5rem;text-align:left}
+th{background:var(--witch);color:#fff}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.tw{overflow-x:auto}
+.honest{background:#efe6f7;border:2px solid var(--witch);border-radius:1rem;padding:1rem 1.2rem}
+.honest li{margin:.3rem 0}
+footer{font-size:.95rem;color:#4a3b58}
+.sr{position:absolute;left:-9999px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.track.run svg{animation:none}*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+<div class="hero">
+<div>
+<h1>Flopdy</h1>
+<p class="lead">Flopdy carries school textbooks to places with no internet on a 1.44 MB floppy disk, and brings back the chapters the class asks for.</p>
+<div class="btns">
+<a class="btn primary" href="#make">Make a floppy</a>
+<a class="btn second" href="disks/maths/OPEN.HTM">See a whole textbook on one disk</a>
+</div>
+<p><small>The second button opens a real disk: all of Grade 10 Mathematics (<a href="disks/maths.img" download="maths.img">download the .img</a>).</small></p>
+</div>
+<svg class="floppy" viewBox="0 0 120 120" role="img" aria-label="A floppy disk with a pumpkin on its label">
+<rect x="4" y="4" width="112" height="112" rx="8" fill="#4b2a6b"/>
+<rect x="30" y="4" width="58" height="36" rx="3" fill="#cfc8d8"/><rect x="68" y="9" width="12" height="26" rx="2" fill="#4b2a6b"/>
+<rect x="18" y="58" width="84" height="54" rx="4" fill="#fbf3e0"/>
+<ellipse cx="60" cy="88" rx="21" ry="17" fill="#e8731a"/><ellipse cx="50" cy="88" rx="9" ry="16" fill="#f08a24"/><ellipse cx="70" cy="88" rx="9" ry="16" fill="#f08a24"/>
+<rect x="57" y="68" width="6" height="8" rx="2" fill="#6aa82e"/>
+<path d="M50 84l4 5h-8zM66 84l4 5h-8z" fill="#2b1d3a"/><path d="M50 95q10 6 20 0" stroke="#2b1d3a" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+</svg>
+</div>
+</header>
+
+<section aria-labelledby="how">
+<h2 id="how">How it travels</h2>
+<ol class="steps">
+<li><b>School, offline</b>The teacher opens the page on the floppy and ticks the chapters the class needs. It saves a small file, <code>REQUEST.TXT</code>, on the disk.</li>
+<li><b>Carried</b>Someone takes the disk to town. Nothing is typed, nothing is guessed: the request is only a list of chapters.</li>
+<li><b>Town, online</b>A connected computer writes those Sections back onto the same disk, as many as fit. The rest waits for the next trip.</li>
+</ol>
+</section>
+
+<section id="make" aria-labelledby="mk">
+<h2 id="mk">Make a floppy</h2>
+<div class="panel">
+<p>Pick what the class needs. A book ticks all its chapters. This does what the town does with a request, here and now.</p>
+<div class="tools">
+<button type="button" id="all">Tick every book</button>
+<button type="button" id="none">Clear</button>
+<label for="mode">Mode</label>
+<select id="mode">
+<option value="full">Everything: text, Figures, Formulas</option>
+<option value="formulas">Text and Formulas, no Figures</option>
+<option value="text">Text only</option>
+</select>
+</div>
+<div id="tree" aria-live="polite">Loading the books...</div>
+<p id="pickinfo"></p>
+<button class="go" id="makeit" type="button">Make the floppy</button>
+<div id="msg" role="alert"></div>
+<div class="track" id="track" aria-hidden="true">
+<svg viewBox="0 0 120 120"><rect x="4" y="4" width="112" height="112" rx="8" fill="#4b2a6b"/><rect x="30" y="4" width="58" height="36" rx="3" fill="#cfc8d8"/><rect x="18" y="58" width="84" height="54" rx="4" fill="#fbf3e0"/><ellipse cx="60" cy="88" rx="21" ry="17" fill="#e8731a"/><rect x="57" y="68" width="6" height="8" rx="2" fill="#6aa82e"/></svg>
+<span class="end school">School</span><span class="end town">Town</span>
+</div>
+<div class="result" id="result" hidden></div>
+</div>
+</section>
+
+<section aria-labelledby="it">
+<h2 id="it">Iterations</h2>
+<p>Words of the textbook that fit on one disk with 10% held back for repair data. Each row is measured on a real FAT12 image of 1.44 MB. Details are in <code>docs/BENCHMARKS.md</code>.</p>
+<div class="tw"><table>
+<thead><tr><th>Iteration</th><th>What changed</th><th>Science disk (Grades 4 to 6)</th><th>Maths disk (Grade 10)</th></tr></thead>
+<tbody>
+<tr><td>1 baseline</td><td>AVIF pictures, gzip text</td><td class="num">50,694 words, 238 Figures</td><td class="num">5,584 words (7 of 96 Sections)</td></tr>
+<tr><td>2a</td><td>One file, Formulas as text</td><td class="num">63,687 words, 293 Figures</td><td class="num">17,303 words (26 of 96)</td></tr>
+<tr><td>2b</td><td>Context-mixing text coder carried on the disk</td><td class="num">63,827 words, 295 Figures</td><td class="num">47,900 words (51 of 96)</td></tr>
+<tr><td>2c</td><td>Same coder, installed reader</td><td class="num">63,827 words, 295 Figures</td><td class="num">49,585 words (53 of 96)</td></tr>
+<tr><td>3b</td><td>Drawings coded as palette pictures, shared AVIF headers</td><td class="num">75,524 words, 373 Figures</td><td class="num">78,127 words (73 of 96)</td></tr>
+<tr><td>3b, wider bitmap model</td><td>Unread Formulas cost 67 bytes, not 83</td><td class="num">75,524 words, 373 Figures</td><td class="num">86,767 words (81 of 96)</td></tr>
+<tr><td>3c</td><td>Same pictures, installed reader</td><td class="num">77,758 words, 397 Figures</td><td class="num">88,129 words (82 of 96)</td></tr>
+<tr><td>4, the post office</td><td>All 8,364 Formula readings, a request and a reply</td><td class="num">75,524 words, 373 Figures</td><td class="num"><b>102,587 words, the whole book (96 of 96)</b></td></tr>
+</tbody></table></div>
+</section>
+
+<section aria-labelledby="hon">
+<h2 id="hon">What is real and what is not</h2>
+<div class="honest">
+<ul>
+<li><b>The trip is simulated.</b> This website plays the town. No floppy has travelled to a school.</li>
+<li><b>The words are the textbook's own.</b> Text is never summarised, reworded or translated. Only Figures and Formulas may be left out, and the reply says so.</li>
+<li><b>Formulas were read from pictures by an AI.</b> 8,364 readings were made by Claude Code and Claude Haiku on 4 December 2026 and checked by a formula checker. Some may be wrong. A Formula the page cannot draw travels as its picture.</li>
+<li><b>There is no school pilot yet.</b> Nobody has used Flopdy in a classroom.</li>
+</ul>
+</div>
+</section>
+
+<footer>
+<p>Textbooks: <a href="https://www.siyavula.com">Siyavula</a> Natural Sciences Grades 4 to 6 and Mathematics Grade 10, licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a>. Flopdy changes only how the books are packed.</p>
+</footer>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const el=(t,txt,c)=>{const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;if(c)e.className=c;return e};
+const fmt=n=>Number(n).toLocaleString("en-US");
+let lib=null;
+const sec={},chap=[],book=[];
+function ranges(nums){
+const a=[...nums].sort((x,y)=>x-y),o=[];
+for(let i=0;i<a.length;){let j=i;while(j+1<a.length&&a[j+1]===a[j]+1)j++;o.push(j>i?a[i]+"-"+a[j]:""+a[i]);i=j+1}
+return o.join(",")}
+function setState(box,kids){
+const on=kids.filter(k=>k.checked).length;
+box.checked=on===kids.length&&on>0;
+box.indeterminate=on>0&&on<kids.length}
+function refresh(){
+for(const c of chap)setState(c.box,c.kids);
+for(const b of book)setState(b.box,b.kids);
+const picked=Object.keys(sec).filter(n=>sec[n].box.checked);
+const words=picked.reduce((s,n)=>s+sec[n].words,0);
+$("#pickinfo").textContent=picked.length?picked.length+" Sections picked ("+fmt(words)+" words).":"Nothing picked yet.";
+return picked.map(Number)}
+function tree(j){
+const root=$("#tree");
+root.textContent="";
+for(const b of j.books){
+const bd=el("details"),bs=el("summary"),bl=el("label"),bb=document.createElement("input");
+bb.type="checkbox";bl.appendChild(bb);bl.appendChild(document.createTextNode(" "+b.name));
+const bk=[];
+book.push({box:bb,kids:bk});
+bs.appendChild(bl);bd.appendChild(bs);
+for(const c of b.chapters){
+const cd=el("details"),cs=el("summary"),cl=el("label"),cb=document.createElement("input");
+cb.type="checkbox";cl.appendChild(cb);cl.appendChild(document.createTextNode(" "+c.title+" "));
+cl.appendChild(el("span","("+c.sections.length+(c.sections.length===1?" Section)":" Sections)"),"n"));
+cs.appendChild(cl);cd.appendChild(cs);
+const kids=[];
+chap.push({box:cb,kids});bk.push(cb);
+for(const s of c.sections){
+const sl=el("label",undefined,"sec"),sb=document.createElement("input");
+sb.type="checkbox";sl.appendChild(sb);
+sl.appendChild(document.createTextNode(" "+s.title+" "));
+sl.appendChild(el("span","("+fmt(s.words)+" words)","n"));
+sec[s.n]={box:sb,words:s.words};kids.push(sb);
+sb.onchange=refresh;
+cd.appendChild(sl)}
+cb.onchange=()=>{kids.forEach(k=>k.checked=cb.checked);refresh()};
+bd.appendChild(cd)}
+bb.onchange=()=>{bk.forEach(c=>{c.checked=bb.checked;c.onchange()})};
+bs.onclick=e=>{if(e.target===bb)e.stopPropagation()};
+root.appendChild(bd)}
+refresh()}
+function setAll(v){for(const b of book){b.box.checked=v;b.box.onchange()}}
+$("#all").onclick=()=>setAll(true);
+$("#none").onclick=()=>setAll(false);
+fetch("/books").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(j=>{lib=j;tree(j)}).catch(e=>{
+$("#tree").textContent="";
+const d=el("div",undefined,"err");
+d.textContent="The books could not be loaded ("+e.message+"). This page needs the demo server: run  flopdy serve ../data/extracted site 8080  and open http://localhost:8080/ . The tour above and the whole-textbook disk work without it.";
+$("#tree").appendChild(d);$("#makeit").disabled=true});
+const msg=t=>{const m=$("#msg");m.textContent="";if(t){const d=el("div",t,"err");m.appendChild(d)}};
+$("#makeit").onclick=async()=>{
+msg("");
+const picked=refresh();
+if(!picked.length){msg("Nothing is ticked. Tick at least one book, chapter or Section first.");return}
+const b=$("#makeit"),tr=$("#track"),res=$("#result");
+b.disabled=true;res.hidden=true;tr.classList.add("run");
+const text="pick: "+ranges(picked)+"\nmode: "+$("#mode").value+"\n";
+try{
+const r=await fetch("/answer",{method:"POST",body:text}),j=await r.json();
+if(!r.ok)throw new Error(j.error||"HTTP "+r.status);
+show(j)
+}catch(e){msg("The town could not make the floppy: "+e.message)}
+finally{b.disabled=false;tr.classList.remove("run")}};
+function show(j){
+const res=$("#result");
+res.textContent="";
+res.appendChild(el("h3","Your floppy is ready"));
+const bar=el("div",undefined,"bar"),i=el("i");
+i.style.width=Math.min(100,100*j.used_kb/j.capacity_kb).toFixed(1)+"%";bar.appendChild(i);
+bar.setAttribute("role","img");bar.setAttribute("aria-label",j.used_kb+" of "+Math.round(j.capacity_kb)+" KB used");
+res.appendChild(el("p",j.used_kb.toLocaleString("en-US",{minimumFractionDigits:1})+" KB used of "+fmt(Math.round(j.capacity_kb))+" KB"));
+res.appendChild(bar);
+const st=el("div",undefined,"stats");
+for(const [k,v] of [["Sections",j.sent],["Words",fmt(j.words)],["Pictures",fmt(j.figures)+(j.drawings?" ("+fmt(j.drawings)+" drawings)":"")],["Formulas",fmt(j.formulas)+(j.formulas_text?" ("+fmt(j.formulas_text)+" as text)":"")]]){
+const d=el("div");d.appendChild(el("b",String(v)));d.appendChild(document.createTextNode(k));st.appendChild(d)}
+res.appendChild(st);
+if(j.next){res.appendChild(el("p","Coming on the next trip: "+fmt(j.next)+" Sections did not fit (Sections "+j.next_sections+"). Ask again from the page on the floppy.","wait"))}
+else res.appendChild(el("p","Everything you picked fits on this floppy."));
+const p=el("p"),a=el("a","Open OPEN.HTM","btn primary"),d=el("a","Download the .img","btn second");
+a.href=j.open;a.target="_blank";a.rel="noopener";d.href=j.image;d.download="flopdy.img";
+p.appendChild(a);p.appendChild(document.createTextNode(" "));p.appendChild(d);
+res.appendChild(p);
+res.hidden=false;res.scrollIntoView({block:"nearest"})}
+</script>
+</body>
+</html>

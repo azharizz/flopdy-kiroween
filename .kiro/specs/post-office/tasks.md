@@ -10,6 +10,6 @@ One commit per task, no push, no co-author lines. Write all the code of a task, 
   - Verify: `cargo test -p flopdy post_`, one real `answer` run
 - [x] 3. "Ask the town" in `reader/open3.html`, Node check.
   - Verify: `cargo test -p flopdy ask_`
-- [ ] 4. `flopdy serve` (`serve.rs`) and `Dockerfile`.
+- [x] 4. `flopdy serve` (`serve.rs`) and `Dockerfile`.
   - Verify: `cargo test -p flopdy serve_`
 - [ ] 5. Website `site/index.html`, iterations table, one headless flow check; full `cargo test --workspace` once; reviewer at the end.

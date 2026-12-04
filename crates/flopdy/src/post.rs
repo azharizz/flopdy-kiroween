@@ -110,7 +110,7 @@ pub fn apply_mode(s: &Section, mode: Mode) -> Section {
     Section { text, pictures, ..s.clone() }
 }
 
-fn json_string(s: &str) -> String {
+pub(crate) fn json_string(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {
@@ -298,7 +298,7 @@ pub fn cli(args: &[String], out: &mut dyn std::io::Write, err: &mut dyn std::io:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::container;
     use crate::img::{ImgError, PictureSource};
@@ -308,7 +308,7 @@ mod tests {
     use proptest::prelude::*;
     use std::path::PathBuf;
 
-    struct NoPictures;
+    pub(crate) struct NoPictures;
     impl PictureSource for NoPictures {
         fn figure(&self, p: &Path) -> Result<Vec<u8>, ImgError> {
             Err(ImgError::Read { path: p.to_path_buf(), reason: "no pictures in this test".into() })
@@ -321,16 +321,16 @@ mod tests {
         }
     }
 
-    const OPEN: &str = include_str!("../../../reader/open.html");
-    const OPEN3: &str = include_str!("../../../reader/open3.html");
+    pub(crate) const OPEN: &str = include_str!("../../../reader/open.html");
+    pub(crate) const OPEN3: &str = include_str!("../../../reader/open3.html");
 
-    fn assets(f: &HashMap<String, String>) -> Assets<'_> {
+    pub(crate) fn assets(f: &HashMap<String, String>) -> Assets<'_> {
         static WASM: [u8; 64] = [7; 64];
         Assets { builtin_template: "", open_template: OPEN, open3_template: OPEN3, reader_wasm: &WASM, reader3_wasm: &WASM, formulas: f }
     }
 
     /// 12 Sections in 3 chapters; Section n has a few hundred varied words.
-    fn library(n: usize) -> Library {
+    pub(crate) fn library(n: usize) -> Library {
         let sections: Vec<Section> = (1..=n)
             .map(|i| {
                 let text: String = (0..250).map(|k| format!("w{} ", (k * 7919 + i * 31) % 9973)).collect();

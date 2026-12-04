@@ -24,9 +24,9 @@ const K=@KEY@,P=`@PAYLOAD@`,T=new TextDecoder("windows-1252");
 function mathml(src,block){
 let i=0,d=0;
 const AMP={},NL={},bad=w=>{throw new Error("LaTeX "+w+" at "+i)};
-const SIMPLE={__proto__:null,ldots:"<mo>&#x2026;</mo>",pi:"<mi>&#x3C0;</mi>",approx:"<mo>&#x2248;</mo>",ne:"<mo>&#x2260;</mo>",therefore:"<mo>&#x2234;</mo>"};
+const SIMPLE={__proto__:null,ldots:"<mo>&#x2026;</mo>",pi:"<mi>&#x3C0;</mi>",approx:"<mo>&#x2248;</mo>",ne:"<mo>&#x2260;</mo>",therefore:"<mo>&#x2234;</mo>",circ:"<mo>&#xB0;</mo>",times:"<mo>&#xD7;</mo>",quad:'<mspace width="1em"/>',sin:"<mi>sin</mi>",cos:"<mi>cos</mi>",tan:"<mi>tan</mi>",triangle:"<mi>&#x25B3;</mi>",le:"<mo>&#x2264;</mo>",ge:"<mo>&#x2265;</mo>",leq:"<mo>&#x2264;</mo>",geq:"<mo>&#x2265;</mo>",parallel:"<mo>&#x2225;</mo>",cdot:"<mo>&#x22C5;</mo>",angle:"<mi>&#x2220;</mi>",in:"<mo>&#x2208;</mo>",div:"<mo>&#xF7;</mo>",pm:"<mo>&#xB1;</mo>",infty:"<mi>&#x221E;</mi>",cup:"<mo>&#x222A;</mo>",cap:"<mo>&#x2229;</mo>",perp:"<mo>&#x22A5;</mo>",sim:"<mo>&#x223C;</mo>",cdots:"<mo>&#x22EF;</mo>",equiv:"<mo>&#x2261;</mo>",theta:"<mi>&#x3B8;</mi>",alpha:"<mi>&#x3B1;</mi>",beta:"<mi>&#x3B2;</mi>",gamma:"<mi>&#x3B3;</mi>",delta:"<mi>&#x3B4;</mi>",lambda:"<mi>&#x3BB;</mi>",mu:"<mi>&#x3BC;</mi>",sigma:"<mi>&#x3C3;</mi>",phi:"<mi>&#x3C6;</mi>",omega:"<mi>&#x3C9;</mi>"};
 const BB={N:"&#x2115;",Z:"&#x2124;",Q:"&#x211A;",R:"&#x211D;"};
-const OP={"-":"&#x2212;","<":"&lt;","'":"&#x2032;"};
+const OP={"-":"&#x2212;","<":"&lt;",">":"&gt;","'":"&#x2032;"};
 const alnum=c=>c!==undefined&&/^[A-Za-z0-9]$/.test(c),digit=c=>c!==undefined&&c>="0"&&c<="9";
 const row=a=>a.filter(x=>typeof x=="string").join("");
 const wrap=(b,s,p)=>s!==null&&p!==null?"<msubsup>"+b+s+p+"</msubsup>":p!==null?"<msup>"+b+p+"</msup>":s!==null?"<msub>"+b+s+"</msub>":b;
@@ -40,7 +40,7 @@ if(c==="}"){if(stop===1)return out;bad("is unbalanced")}
 if(c==="]"&&stop===2)return out;
 if(c==="&"){i++;out.push(AMP);continue}
 if(c==="\\"&&src[i+1]==="\\"){i+=2;out.push(NL);continue}
-let b=atom(true),s=null,p=null;
+let b=src[i]==="^"||src[i]==="_"?"<mrow></mrow>":atom(true),s=null,p=null;
 while(src[i]==="^"||src[i]==="_"){
 const up=src[i++]==="^",x=arg();
 if(up?p!==null:s!==null){b=wrap(b,s,p);s=p=null}
@@ -64,17 +64,19 @@ while(digit(src[i])||((src[i]==="."||src[i]===",")&&digit(src[i+1])))s+=src[i++]
 return"<mn>"+s+"</mn>"}
 if(alnum(c)){i++;return"<mi>"+c+"</mi>"}
 if(c===" "){i++;return""}
-if(",.;+-=<()[]|'".indexOf(c)>=0){i++;return"<mo>"+(OP[c]||c)+"</mo>"}
+if(",.;+-=<>()[]|':?!\"".indexOf(c)>=0){i++;return"<mo>"+(OP[c]||c)+"</mo>"}
 if(c!=="\\")bad("has a character outside the subset");
 i++;
 const e=src[i];
 if(e===","){i++;return'<mspace width="0.17em"/>'}
+if(e===";"||e===" "){i++;return'<mspace width="0.3em"/>'}
+if(e==="%"){i++;return"<mo>%</mo>"}
 if(e==="{"||e==="}"){i++;return"<mo>"+(e==="{"?"&#x7B;":"&#x7D;")+"</mo>"}
 const st=i;
 while(alnum(src[i])&&!digit(src[i]))i++;
 const n=src.slice(st,i);
 if(SIMPLE[n])return SIMPLE[n];
-const arged=["frac","sqrt","overline","dot","text","mathbb","left","right"].indexOf(n)>=0;
+const arged=["frac","sqrt","overline","dot","text","mathbb","left","right","hat","bar"].indexOf(n)>=0;
 if(!arged||(!full))bad("has a command outside the subset");
 if(n==="frac"){const a=group();return"<mfrac>"+a+group()+"</mfrac>"}
 if(n==="sqrt"){
@@ -83,6 +85,8 @@ if(src[i]==="["){i++;enter();idx="<mrow>"+row(items(2))+"</mrow>";i++;d--}
 const g=group();
 return idx===null?"<msqrt>"+g+"</msqrt>":"<mroot>"+g+idx+"</mroot>"}
 if(n==="overline")return'<mover accent="true">'+group()+"<mo>&#xAF;</mo></mover>";
+if(n==="hat")return'<mover accent="true">'+group()+"<mo>&#x5E;</mo></mover>";
+if(n==="bar")return'<mover accent="true">'+group()+"<mo>&#xAF;</mo></mover>";
 if(n==="dot")return'<mover accent="true">'+group()+"<mo>&#x2D9;</mo></mover>";
 if(n==="text"){
 if(src[i]!=="{")bad("needs {");
@@ -95,9 +99,12 @@ return"<mtext>"+src.slice(a,i++).replace(/[<>&]/g,x=>"&#"+x.charCodeAt(0)+";")+"
 if(n==="mathbb"){
 if(src[i]!=="{"||!BB[src[i+1]]||src[i+2]!=="}")bad("\\mathbb takes N, Z, Q or R");
 const r="<mi>"+BB[src[i+1]]+"</mi>";i+=3;return r}
-const w=n==="left"?"(":")";
-if(src[i]!==w)bad("\\"+n+" needs "+w);
-i++;return"<mo>"+w+"</mo>"}
+const L=n==="left",ds=L?"([|":")]|";
+let q=src[i];
+if(q==="\\"&&(src[i+1]==="{"||src[i+1]==="}")){q=src[i+1];i+=2}
+else if(q!==undefined&&ds.indexOf(q)>=0)i++;
+else bad("\\"+n+" needs a delimiter");
+return"<mo>"+(d==="{"?"&#x7B;":d==="}"?"&#x7D;":d)+"</mo>"}
 const res=items(0),m=block?'<math display="block">':"<math>";
 if(!res.some(x=>typeof x!="string"))return m+row(res)+"</math>";
 const rows=[[[]]];

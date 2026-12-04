@@ -311,3 +311,13 @@ The Formula bitmap model of `3b` and `3c` got a wider context (version 2 of the 
 | `3c` after | 82/96 | 88,129 | 821 | 706 | 7,935 | 509.4 | 67.9 | 1272.5 / 1281.0 |
 
 Bytes per unread Formula = Formulas KB x 1024 / (Formulas minus the 250 carried as text). Targets for maths: `3b` about 88,000 words, 815 Figures, 7,930 Formulas; `3c` 83/96 Sections. `3c` now reaches 88,129 words and 821 Figures (82/96 Sections); `3b` is 1.4% short on words. Science rows above are from before this change. Checks: `cargo test -p flopdy -p flopdy-codec -p reader-wasm` passed (the Node check of the real wasm, the `2b` page with the real wasm and the version 1 stream tests included). The image hashes of `2b` and `2c` were not re-run; the reviewer checks them.
+
+### Iteration 3, after the full Formula cache (Iteration 4 task 0; 3b maths, 10% Reserve)
+
+`formulas/gr10-maths.tsv` grew from 250 to 8,364 readings, and `Latex_Check` gained a wide form for the notation they use (see `.kiro/specs/post-office/design.md`). 2,457 readings the narrow check rejected now travel as text instead of as pictures; any the wide check still rejects stay pictures.
+
+| Pipeline | Sections | Words | Figures (Drawings) | Formulas (as text) | Formulas KB | Used / budget KB |
+|---|---|---|---|---|---|---|
+| `3b` maths 10% | 96/96 | 102,587 | 995 (860) | 8,561 (8,364) | 28.2 | 1072.5 / 1281.0 |
+
+The whole maths book now fits with 208 KB to spare: Formulas as text cost about 20 B each (text, shared by the Codec) against about 67 B as a bitmap. Formula pictures drop to 28.2 KB (197 Formulas stay pictures). Science is unchanged.

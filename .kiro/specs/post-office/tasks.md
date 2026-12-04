@@ -2,7 +2,7 @@
 
 One commit per task, no push, no co-author lines. Write all the code of a task, then build and test once. `TMPDIR=$PWD/target/tmp`, `RAYON_NUM_THREADS=2`, warm cache, `timeout` on long commands.
 
-- [ ] 0. Full Formula cache: copy 8,364 readings, `latex::check_wide`, `open3.html` draws them, `latex_whole_cache_is_accepted` checks every entry, re-bench `3b` maths 10%.
+- [x] 0. Full Formula cache: copy 8,364 readings, `latex::check_wide`, `open3.html` draws them, `latex_whole_cache_is_accepted` checks every entry, re-bench `3b` maths 10%.
   - Verify: `cargo test -p flopdy latex_ && cargo test -p flopdy open_check`
 - [ ] 1. Request format and Library (`library.rs`), property tests for ranges and requests, never-panic parser.
   - Verify: `cargo test -p flopdy library_`

@@ -12,6 +12,11 @@
 //!        | \ldots \pi \approx \ne \therefore \, \{ \}
 //! arg   := one atom without arguments | group
 //! ```
+//!
+//! `check_wide` (Iteration 4, `3b` and `3c`, drawn by `reader/open3.html`) adds the notation of
+//! the full Formula cache: the symbol commands of `WIDE_CMDS` (no arguments), the characters
+//! `> : ? ! "`, the escapes `\; \  \%`, `\hat` and `\bar` (one group, like `\overline`), and
+//! `\left` and `\right` with ( [ | `\{` and ) ] | `\}`. `check` stays the Iteration 2 subset.
 
 #![allow(dead_code)]
 
@@ -42,6 +47,7 @@ enum Stop {
 }
 
 struct P<'a> {
+    wide: bool,
     b: &'a [u8],
     i: usize,
     depth: usize,
@@ -58,9 +64,21 @@ fn plain(c: u8) -> bool {
 
 /// Checks `src` against the Latex_Subset.
 pub fn check(src: &[u8]) -> Result<(), LatexError> {
-    let mut p = P { b: src, i: 0, depth: 0 };
-    p.items(Stop::Top)
+    P { wide: false, b: src, i: 0, depth: 0 }.items(Stop::Top)
 }
+
+/// The wider subset of Iteration 4 (see the module comment).
+pub fn check_wide(src: &[u8]) -> Result<(), LatexError> {
+    P { wide: true, b: src, i: 0, depth: 0 }.items(Stop::Top)
+}
+
+/// Commands without arguments that only `check_wide` accepts.
+pub const WIDE_CMDS: [&str; 34] = [
+    "circ", "times", "quad", "theta", "sin", "cos", "tan", "triangle", "le", "ge", "leq", "geq", "parallel", "cdot",
+    "angle", "in", "div", "alpha", "beta", "lambda", "phi", "equiv", "pm", "infty", "cup", "cap", "perp", "sim",
+    "cdots", "gamma", "delta", "mu", "sigma", "omega",
+];
+const WIDE_PLAIN: &[u8] = b">:?!\"";
 
 impl P<'_> {
     fn peek(&self) -> Option<u8> {
@@ -92,7 +110,10 @@ impl P<'_> {
                 Some(b'&') => self.i += 1,
                 Some(b'\\') if self.b.get(self.i + 1) == Some(&b'\\') => self.i += 2,
                 Some(_) => {
-                    self.atom(true)?;
+                    // wide: a script may stand alone, as in `^{\circ}`
+                    if !(self.wide && matches!(self.peek(), Some(b'^') | Some(b'_'))) {
+                        self.atom(true)?;
+                    }
                     while matches!(self.peek(), Some(b'^') | Some(b'_')) {
                         self.i += 1;
                         self.arg()?;
@@ -125,7 +146,7 @@ impl P<'_> {
     /// One atom. `full` allows commands with arguments.
     fn atom(&mut self, full: bool) -> R {
         let c = self.peek().ok_or_else(|| self.bad("unexpected end"))?;
-        if plain(c) {
+        if plain(c) || (self.wide && WIDE_PLAIN.contains(&c)) {
             self.i += 1;
             return Ok(());
         }
@@ -138,6 +159,10 @@ impl P<'_> {
                 self.i += 1;
                 return Ok(());
             }
+            Some(b';') | Some(b' ') | Some(b'%') if self.wide => {
+                self.i += 1;
+                return Ok(());
+            }
             _ => {}
         }
         let start = self.i;
@@ -145,10 +170,13 @@ impl P<'_> {
             self.i += 1;
         }
         let name = &self.b[start..self.i];
-        if SIMPLE_CMDS.contains(&name) {
+        if SIMPLE_CMDS.contains(&name) || (self.wide && WIDE_CMDS.iter().any(|c| c.as_bytes() == name)) {
             return Ok(());
         }
-        if !full && matches!(name, b"frac" | b"sqrt" | b"overline" | b"dot" | b"text" | b"mathbb" | b"left" | b"right") {
+        if !full
+            && matches!(name, b"frac" | b"sqrt" | b"overline" | b"dot" | b"text" | b"mathbb" | b"left" | b"right")
+            || !full && self.wide && matches!(name, b"hat" | b"bar")
+        {
             return Err(self.bad("command with arguments after ^ or _"));
         }
         match name {
@@ -167,6 +195,7 @@ impl P<'_> {
                 self.group()
             }
             b"overline" | b"dot" => self.group(),
+            b"hat" | b"bar" if self.wide => self.group(),
             b"text" => {
                 if self.peek() != Some(b'{') {
                     return Err(self.bad("expected { after \\text"));
@@ -194,6 +223,8 @@ impl P<'_> {
                 self.i += 3;
                 Ok(())
             }
+            b"left" if self.wide => self.delimiter(b"([|"),
+            b"right" if self.wide => self.delimiter(b")]|"),
             b"left" => self.expect(b'(', "\\left must be followed by ("),
             b"right" => self.expect(b')', "\\right must be followed by )"),
             _ => {
@@ -201,6 +232,16 @@ impl P<'_> {
                 Err(self.bad("command outside the subset"))
             }
         }
+    }
+
+    /// A delimiter after `\left` or `\right` (wide): one of `set`, or `\{` / `\}`.
+    fn delimiter(&mut self, set: &[u8]) -> R {
+        match self.peek() {
+            Some(c) if set.contains(&c) => self.i += 1,
+            Some(b'\\') if matches!(self.b.get(self.i + 1), Some(b'{') | Some(b'}')) => self.i += 2,
+            _ => return Err(self.bad("bad delimiter after \\left or \\right")),
+        }
+        Ok(())
     }
 
     fn expect(&mut self, c: u8, what: &'static str) -> R {
@@ -268,9 +309,35 @@ mod tests {
     #[test]
     fn latex_whole_cache_is_accepted() {
         let cache = crate::formula_cache::parse(include_str!("../../../formulas/gr10-maths.tsv")).unwrap();
-        let bad: Vec<_> = cache.entries.iter().filter(|(_, t)| check(t.as_bytes()).is_err()).collect();
-        assert_eq!(cache.entries.len(), 250);
-        assert!(bad.is_empty(), "rejected: {bad:?}");
+                let bad: Vec<_> = cache.entries.iter().filter(|(_, t)| check_wide(t.as_bytes()).is_err()).collect();
+        assert!(cache.entries.len() > 250);
+        assert!(bad.is_empty(), "{} rejected: {:?}", bad.len(), &bad[..bad.len().min(40)]);
+    }
+
+    #[test]
+    fn latex_wide_notation_examples() {
+        let wide = |s: &str| check_wide(s.as_bytes()).is_ok();
+        for s in [r"4 \text{ and } 5", "k > 4", r"\hat{A} = 30^\circ", r"\sin\theta \le 1", r"\left[ x \right)", r"\left\{ x \right\}", "^{\\circ}", r"5\%", r"a\;b", r"\triangle ABC \parallel \bar{x}"] {
+            assert!(wide(s), "{s}");
+        }
+        for s in [r"\left< x \right>", r"\unknown", r"\hat", "x^", r"\left"] {
+            assert!(!wide(s), "{s}");
+        }
+        // the narrow subset is not widened
+        assert!(!ok("k > 4") && !ok(r"\circ"));
+    }
+
+    /// Every cache line the wide check accepts is drawn by open3.html (Node).
+    #[test]
+    fn latex_wide_cache_is_drawn_by_open3() {
+        let cache = crate::formula_cache::parse(include_str!("../../../formulas/gr10-maths.tsv")).unwrap();
+        let mut lines: Vec<&str> = cache.entries.iter().map(|(_, t)| t.as_str()).filter(|t| check_wide(t.as_bytes()).is_ok()).collect();
+        lines.extend(include_str!("../tests/fixtures/latex_cases.tsv").lines().filter_map(|l| l.strip_prefix("ok\t")).filter(|t| check_wide(t.as_bytes()).is_ok()));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("math3-lines.txt");
+        std::fs::write(&f, lines.join("\n")).unwrap();
+        crate::page::run_node(&[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/math3_check.js"), f.to_str().unwrap()]);
     }
 
     fn item() -> impl Strategy<Value = String> {

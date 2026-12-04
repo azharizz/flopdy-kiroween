@@ -321,10 +321,12 @@ impl Kind {
 
 /// The LaTeX of a Formula picture when it is carried as text: its file stem is in
 /// the cache, the LaTeX is not empty and the Latex_Check accepts it.
-fn formula_text<'a>(assets: &Assets<'a>, p: &PictureRef) -> Option<&'a str> {
+fn formula_text<'a>(assets: &Assets<'a>, p: &PictureRef, kind: Kind) -> Option<&'a str> {
     let stem = p.path.file_stem()?.to_str()?;
     let t = assets.formulas.get(stem)?.as_str();
-    (!t.is_empty() && latex::check(t.as_bytes()).is_ok()).then_some(t)
+    // the wider notation only where `open3.html` draws it; anything refused travels as a Formula picture
+    let ok = if kind.pictures() { latex::check_wide(t.as_bytes()).is_ok() } else { latex::check(t.as_bytes()).is_ok() };
+    (!t.is_empty() && ok).then_some(t)
 }
 
 fn zopfli_bytes(data: &[u8], format: zopfli::Format) -> Vec<u8> {
@@ -357,7 +359,7 @@ impl Memo {
                     }
                 }
                 PictureKind::Figure if !self.figs.contains_key(&p.key) => figs.push(p),
-                PictureKind::Formula if formula_text(assets, p).is_none() && !self.bits.contains_key(&p.key) => pics.push(p),
+                PictureKind::Formula if formula_text(assets, p, kind).is_none() && !self.bits.contains_key(&p.key) => pics.push(p),
                 _ => {}
             }
         }
@@ -453,7 +455,7 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
                     st.formulas += 1;
                     let new = seen_formula.insert(p.key.as_str());
                     st.formulas_new += usize::from(new);
-                    if let Some(t) = formula_text(assets, p) {
+                    if let Some(t) = formula_text(assets, p, kind) {
                         if new {
                             st.formulas_text += 1;
                             formulas_text += 1;

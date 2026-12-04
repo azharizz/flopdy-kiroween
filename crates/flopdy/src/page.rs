@@ -447,7 +447,12 @@ mod tests {
         let table: Vec<String> = (0..=255u8).map(|b| byte_to_char(b).to_string()).collect();
         let json = tmp().join("cp1252.json");
         std::fs::write(&json, format!("[{}]", table.join(","))).unwrap();
-        run_node(&[OPEN_CHECK, "template", json.to_str().unwrap()]);
+        // open.html draws the Iteration 2 subset: only the cache lines `latex::check` accepts
+        let cache = crate::formula_cache::parse(include_str!("../../../formulas/gr10-maths.tsv")).unwrap();
+        let lines: Vec<&str> = cache.entries.iter().map(|(_, t)| t.as_str()).filter(|t| crate::latex::check(t.as_bytes()).is_ok()).collect();
+        let list = tmp().join("narrow-cache.txt");
+        std::fs::write(&list, lines.join("\n")).unwrap();
+        run_node(&[OPEN_CHECK, "template", json.to_str().unwrap(), list.to_str().unwrap()]);
     }
 
     #[test]

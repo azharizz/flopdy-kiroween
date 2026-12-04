@@ -68,9 +68,11 @@ async function template(cpFile) {
       lines.push([l.slice(0, k) === "ok", l.slice(k + 1)]);
     }
   }
-  for (const l of fs.readFileSync(path.join(root, "formulas", "gr10-maths.tsv"), "utf8").split("\n")) {
-    if (l) lines.push([true, l.slice(l.indexOf("\t") + 1)]);
-  }
+  // the cache lines the narrow Latex_Check accepts (argument 2), else the whole cache
+  const cacheLines = process.argv[4]
+    ? fs.readFileSync(process.argv[4], "utf8").split("\n").filter(Boolean)
+    : fs.readFileSync(path.join(root, "formulas", "gr10-maths.tsv"), "utf8").split("\n").filter(Boolean).map(l => l.slice(l.indexOf("\t") + 1));
+  for (const l of cacheLines) lines.push([true, l]);
   let n = 0;
   for (const [ok, tex] of lines) {
     let out = null, err = null;

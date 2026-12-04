@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flopdy reader</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#111;background:#fff;display:flex;height:100vh}
+#nav{width:18em;max-width:40%;overflow:auto;border-right:1px solid #bbb;padding:.5em;background:#f4f4f4}
+#nav button{display:block;width:100%;text-align:left;border:0;background:none;padding:.4em .5em;font:inherit;cursor:pointer;border-radius:4px}
+#nav button:hover{background:#e2e2e2}
+#nav button[aria-current=true]{background:#cfe0ff}
+#nav small{color:#555}
+#main{flex:1;overflow:auto;padding:1em 1.5em}
+#main p{max-width:42em}
+#main img{max-width:100%;height:auto;image-rendering:auto}
+img.math-inline{vertical-align:middle;max-height:2em;width:auto}
+img.math-block{display:block;margin:.6em 0}
+.err{color:#900;border:1px solid #900;padding:.5em;max-width:42em}
+.miss{display:inline-block;border:1px dashed #900;color:#900;padding:0 .3em;font-size:.85em}
+</style>
+</head>
+<body>
+<nav id="nav" aria-label="Sections"></nav>
+<main id="main"></main>
+<script type="application/json" id="flopdy-data">/*FLOPDY:DATA*/null</script>
+<script>
+"use strict";
+var MARK = "\uFFFC";
+
+function b64bytes(s) {
+  var bin = atob(s), a = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return a;
+}
+
+// base64 gzip -> text. Returns a promise.
+function decodeText(gz) {
+  var s = new Blob([b64bytes(gz)]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(s).arrayBuffer().then(function (buf) {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  });
+}
+
+// Splits text into paragraphs; each paragraph is a list of strings and picture refs.
+function layout(text, sec, pics) {
+  var byN = {}, k = 0;
+  pics.forEach(function (p) { byN[p.n] = p; });
+  return text.split("\n\n").map(function (para) {
+    var parts = para.split(MARK), out = [];
+    parts.forEach(function (t, i) {
+      if (t) out.push(t);
+      if (i < parts.length - 1) {
+        var n = sec.p[k], pic = byN[n];
+        out.push({ n: n, kind: pic ? pic.k : "f", fmt: pic ? pic.t : "", block: !!sec.b[k] });
+        k++;
+      }
+    });
+    return out;
+  });
+}
+
+function show(el, text, sec, pics) {
+  el.textContent = "";
+  var h = document.createElement("h2");
+  h.textContent = sec.title;
+  el.appendChild(h);
+  layout(text, sec, pics).forEach(function (para) {
+    var p = document.createElement("p");
+    para.forEach(function (x) {
+      if (typeof x === "string") { p.appendChild(document.createTextNode(x)); return; }
+      var im = document.createElement("img");
+      im.src = "I/" + x.n;
+      im.alt = x.kind === "m" ? "formula" : "figure";
+      im.dataset.kind = x.kind;
+      im.dataset.fmt = x.fmt;
+      im.className = x.kind === "m" ? (x.block ? "math-block" : "math-inline") : "figure";
+      im.addEventListener("error", function () {
+        var s = document.createElement("span");
+        s.className = "miss";
+        s.textContent = "[picture I/" + x.n + " missing]";
+        im.replaceWith(s);
+      });
+      p.appendChild(im);
+    });
+    el.appendChild(p);
+  });
+}
+
+function init(D) {
+  var nav = document.getElementById("nav"), main = document.getElementById("main");
+  if (!D || !D.sections) { main.textContent = "No data in this file."; return; }
+  D.sections.forEach(function (sec, i) {
+    var b = document.createElement("button");
+    b.textContent = sec.title + " ";
+    var sm = document.createElement("small");
+    sm.textContent = "(" + sec.words + " words)";
+    b.appendChild(sm);
+    b.addEventListener("click", function () {
+      Array.prototype.forEach.call(nav.children, function (c) { c.removeAttribute("aria-current"); });
+      b.setAttribute("aria-current", "true");
+      decodeText(sec.gz).then(
+        function (t) { show(main, t, sec, D.pics); },
+        function (e) {
+          main.textContent = "";
+          var d = document.createElement("div");
+          d.className = "err";
+          d.textContent = 'Section "' + sec.title + '" could not be decoded: ' + (e && e.message ? e.message : e);
+          main.appendChild(d);
+        });
+      main.scrollTop = 0;
+    });
+    nav.appendChild(b);
+  });
+  if (nav.firstChild) nav.firstChild.click();
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { decodeText: decodeText, layout: layout };
+} else {
+  var D = null;
+  try { D = JSON.parse(document.getElementById("flopdy-data").textContent); } catch (e) {}
+  init(D);
+}
+</script>
+</body>
+</html>

@@ -50,12 +50,12 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - [x] 6.2 Implement `img.rs` (`image`, `ravif`, SHA-256 cache, `rayon` ordered encode).
   - Verify: `cargo test -p flopdy img`
 
-- [ ] 7. Built-in reader template
-  - [ ] 7.1 Tests first: size ≤ 51,200, no `http://`/`https://`, placeholder once.
+- [x] 7. Built-in reader template
+  - [x] 7.1 Tests first: size ≤ 51,200, no `http://`/`https://`, placeholder once.
     - _Requirements: 11.1, 11.2_
-  - [ ] 7.2 Write `reader/builtin.html` (section list, `DecompressionStream`, picture markers, error message per Section).
+  - [x] 7.2 Write `reader/builtin.html` (section list, `DecompressionStream`, picture markers, error message per Section).
     - _Requirements: 11.3 to 11.8_
-  - [ ] 7.3 Run the reader JS in Node against a sample payload if `node` exists (decode check).
+  - [x] 7.3 Run the reader JS in Node against a sample payload if `node` exists (decode check).
   - Verify: `cargo test -p flopdy reader_template`
 
 - [ ] 8. Packer

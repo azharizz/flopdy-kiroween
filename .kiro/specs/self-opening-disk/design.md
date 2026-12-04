@@ -6,7 +6,7 @@ Iteration 2 adds three Pipelines (`2a`, `2b`, `2c`) beside the unchanged `baseli
 
 1. `ingest` with the Fine_Split gives Sections, Figures and Formulas.
 2. The Packer decides for each Formula picture: Formula_Text (stem in the Formula cache and LaTeX accepted by the Latex_Check) or Formula_Picture (a Bilevel_Bitmap).
-3. The Packer builds the Text_Stream (titles, text, Ref_Tokens), compresses it (`2a`: zopfli deflate-raw; `2b`, `2c`: Codec), codes all Bilevel_Bitmaps as one Bitmap_Stream (`2a`: as 1-bit PNGs), adds the AVIF Figures, and builds one Container.
+3. The Packer builds the Text_Stream (titles, text, Ref_Tokens), compresses it (`2a`: zopfli gzip; `2b`, `2c`: Codec), codes all Bilevel_Bitmaps as one Bitmap_Stream (`2a`: as 1-bit PNGs), adds the AVIF Figures, and builds one Container.
 4. `2a`, `2b`: the Container becomes the Page_Payload inside `OPEN.HTM` (XOR with the Escape_Key, windows-1252 escapes). `2c`: the Container is the file `DATA.FLP`.
 5. The Prefix_Search repeats step 3 and 4 for candidate prefixes of the Section list until the file fits the Cluster_Budget.
 6. `fat::write_image` writes the Disk_Image; the Bench_Table_V2 is printed.
@@ -17,7 +17,7 @@ Research summary that shaped the design:
 
 - HTML input preprocessing turns CR and CRLF into LF before tokenizing, and the script-data state turns NUL into U+FFFD and ends at `</script`. A template literal keeps LF and allows any other character, so it needs the fewest escapes. A double-quoted string would also need LF escaped.
 - The Encoding Standard defines windows-1252 for all 256 bytes: 0x00 to 0x7F as ASCII, 0xA0 to 0xFF as U+00A0 to U+00FF, 0x80 to 0x9F as 27 punctuation and letter code points plus five C1 controls (U+0081, U+008D, U+008F, U+0090, U+009D). So a char below 256 is its own byte value and 27 chars need a table.
-- `DecompressionStream` supports `gzip`, `deflate` and `deflate-raw`. The zopfli crate writes raw deflate.
+- `DecompressionStream` supports `gzip`, `deflate` and `deflate-raw`. The zopfli crate writes all three formats. `2a` uses gzip, because its CRC-32 checks the words; the Decoder_Wasm uses deflate-raw.
 - Firefox does not show AVIF from a `blob:` URL on a `file://` page (seen in the prototype). `data:` URLs work in all three browsers.
 - This repository's `ingest.rs` produces plain text with U+FFFC markers and a separate picture list; the Section text must stay byte-identical, so picture references go after the marker in a Ref_Token and the baseline representation stays untouched.
 
@@ -28,7 +28,7 @@ flowchart LR
     EX[../data/extracted] --> ING["ingest.rs (Chapter | Fine)"]
     ING -->|Sections| PACK["pack.rs: 2a / 2b / 2c"]
     FC[formulas/gr10-maths.tsv] -->|include_str| PACK
-    LC["codec::latex::check"] --> PACK
+    LC["flopdy::latex::check"] --> PACK
     IMG["img.rs: AVIF, Bilevel, png1"] --> PACK
     CODEC["codec: encode, bitmap::encode"] --> PACK
     PACK --> CONT["container.rs"]
@@ -49,9 +49,9 @@ New and changed files:
 
 ```
 crates/codec/src/bitmap.rs          Bilevel_Bitmap, Bitmap_Stream encode/decode, BMP writer
-crates/codec/src/latex.rs           Latex_Check (bytes only)
-crates/codec/src/lib.rs             pub mod bitmap, latex; Codec model extended only if Req 7.3 needs it
-crates/codec/examples/mathcheck.rs  HTML page of the 250 readings
+crates/flopdy/src/latex.rs          Latex_Check (bytes only)
+crates/codec/src/lib.rs             pub mod bitmap; Codec model extended only if Req 7.3 needs it
+crates/flopdy/examples/mathcheck.rs  HTML page of the 250 readings (includes latex.rs with #[path])
 crates/reader-wasm/src/lib.rs       + decode_bitmaps
 scripts/build-reader.sh             builds reader/reader.wasm
 reader/open.html                    Open_Template (Carried_Block, Math_Block)
@@ -112,7 +112,7 @@ Model: each pixel is predicted from the pixels above and to the left. Two contex
 
 BMP output (`to_bmp`): `BM` header, 40-byte BITMAPINFOHEADER (1 plane, 1 bit, no compression, positive height = bottom-up rows), a two-colour palette (white, black), rows padded to 4 bytes, 1 = ink. `decode_to_bmp_table` returns `u32 LE n`, `n+1` `u32 LE` offsets (from the start of the buffer, the last one is the end), then the BMP files. The page cuts the table with `subarray`.
 
-### Latex_Check (`crates/codec/src/latex.rs`)
+### Latex_Check (`crates/flopdy/src/latex.rs`)
 
 ```rust
 pub enum LatexError { Unsupported { at: usize, what: &'static str }, Unbalanced { at: usize }, TooDeep }
@@ -145,13 +145,13 @@ function mathml(tex) { ... returns "<math>...</math>" ... }
 /*@END*/
 ```
 
-A recursive parser over the same grammar. Output rules: letters `<mi>`, digits and `.` `,` runs `<mn>`, operators and brackets `<mo>`, `\frac` `<mfrac>`, `\sqrt` `<msqrt>`, `\sqrt[n]` `<mroot>`, `\overline` `<mover>` with U+00AF, `\dot` `<mover>` with U+02D9, `^` `<msup>`, `_` `<msub>`, both `<msubsup>`, `\text` `<mtext>`, `\mathbb{N}` the character U+2115 (ℕ, ℤ U+2124, ℚ U+211A, ℝ U+211D), `\ldots` U+2026, `\pi` U+03C0, `\approx` U+2248, `\ne` U+2260, `\therefore` U+2234. A string with `\\` or `&` becomes `<mtable>` with one `<mtr>` per line and one `<mtd>` per `&`-separated cell; display style for block Formulas. Text characters `<`, `>`, `&` are escaped. The function throws on anything the Latex_Check would reject; the page then shows the raw LaTeX in a `<code>` element (a visible gap, not a silent error).
+A recursive parser over the same grammar. Output rules: letters `<mi>`, digits and `.` `,` runs `<mn>`, operators and brackets `<mo>`, `\frac` `<mfrac>`, `\sqrt` `<msqrt>`, `\sqrt[n]` `<mroot>`, `\overline` `<mover>` with U+00AF, `\dot` `<mover>` with U+02D9, `^` `<msup>`, `_` `<msub>`, both `<msubsup>`, `\text` `<mtext>`, `\mathbb{N}` the character U+2115 (ℕ, ℤ U+2124, ℚ U+211A, ℝ U+211D), `\ldots` U+2026, `\pi` U+03C0, `\approx` U+2248, `\ne` U+2260, `\therefore` U+2234. A string with `\\` or `&` becomes `<mtable>` with one `<mtr>` per line and one `<mtd>` per `&`-separated cell; display style for block Formulas. Text characters `<`, `>`, `&` are escaped. The function throws on anything the Latex_Check would reject; the page then shows the raw LaTeX in a `<code>` element (a visible gap, not a silent error); it does the same when the browser has no MathML (`document.createElementNS` test on `<math>`).
 
 The page sets `innerHTML` only on a `<span>` that holds this string: the string is made from fixed tags and escaped text, and the LaTeX comes from the committed cache.
 
 ### Open_Template (`reader/open.html`)
 
-One file, ASCII, at most 51,200 bytes, with three placeholders and two marker pairs:
+One file, ASCII (its size is a report line, not a limit), with three placeholders and two marker pairs:
 
 - `@KEY@`: the Escape_Key (once). `@PAYLOAD@`: the Page_Payload inside `` const P=`@PAYLOAD@`; `` (once).
 - `/*@CARRIED*/ ... /*@END*/`: the Carried_Block (WASM start, Codec text, bitmap table). The Packer removes the block, with its markers, for `2a`.
@@ -187,6 +187,7 @@ pub fn text_stream(sections: &[(String, String)]) -> ...   // see below
 Layout (all numbers unsigned LEB128, at most 10 bytes):
 
 ```
+u8       magic                        0xF2 (format version 2)
 u8       mode                         0 or 1
 varint   wasm_len                     bytes of the Decoder_Wasm, deflate-raw (0 unless 2b)
 varint   text_len                     compressed Text_Stream
@@ -199,7 +200,7 @@ bytes    wasm | text | bits | figure_0 .. figure_{n-1} | png_0 .. png_{m-1}
 
 `parse` checks every length against what is left (using checked arithmetic), rejects an unknown mode, `bits_len > 0` or `n_pngs > 0` in the wrong mode, a varint over 10 bytes, and trailing bytes. A part count is bounded by the bytes left (each length varint is at least one byte) before any `Vec` is reserved.
 
-The header costs `6 + 1 or 2 bytes per picture`. It is counted in Reader KB.
+The header costs `7 + 1 or 2 bytes per picture`. It is counted in Reader KB.
 
 ### Text_Stream (`container.rs`)
 
@@ -302,7 +303,7 @@ fn single_file(kind: Kind /* A | B | C */, sections: &[Section], enc, assets, bu
 
 1. **Decide Formulas.** For each Formula picture, `stem = file stem of PictureRef.path`. If `assets.formulas[stem]` exists, is non-empty and `latex::check` accepts it: Formula_Text. Else Formula_Picture.
 2. **Prepare pictures once.** Distinct Figures are encoded with the Iteration 1 `encode_figure` (AVIF; same cache). Distinct Formula_Pictures go through `img::bilevel`. Both are memoised by picture key in this run.
-3. **`build(k)`**: take the first k Sections; number Figures and Formula_Pictures by first use; make Refs; `build_text_stream`; compress: `2a` zopfli deflate-raw, `2b`/`2c` `flopdy_codec::encode`; Formula_Pictures: `2a` PNGs via `img::png1`, `2b`/`2c` `bitmap::encode`; Container (`2b` with the deflated Decoder_Wasm); `2a`/`2b`: `build_page`; `2c`: the Container is the file. Returns the file bytes and the stats.
+3. **`build(k)`**: take the first k Sections; number Figures and Formula_Pictures by first use; make Refs; `build_text_stream`; compress: `2a` zopfli gzip, `2b`/`2c` `flopdy_codec::encode`; Formula_Pictures: `2a` PNGs via `img::png1`, `2b`/`2c` `bitmap::encode`; Container (`2b` with the deflated Decoder_Wasm); `2a`/`2b`: `build_page`; `2c`: the Container is the file. Returns the file bytes and the stats.
 4. **`fits(k)`**: `ceil(file.len() / 512) <= budget.clusters`. Memoised.
 5. **Prefix_Search**: `lo = 0` (empty Pack; if it does not fit, return `PackError::NothingFits`), `hi = n + 1` as a sentinel. Binary search while `hi - lo > 1` on `fits(mid)`. Then repair for non-monotone sizes: `while lo < n && fits(lo + 1) { lo += 1 }`, then `while lo > 0 && !fits(lo) { lo -= 1 }`. The result obeys Requirement 12.2.
 6. `first_unfit = title of Section lo` when `lo < n`.
@@ -318,9 +319,9 @@ Time: one probe costs one Codec run over the candidate text (for 2b/2c about a s
 flopdy read <DATA.FLP> [<out.html>]
 ```
 
-1. Read the file, `container::parse`. Mode must be 1 and `wasm` empty, else error "not a DATA.FLP of this version".
+1. Read the file, `container::parse`. A wrong magic byte, mode other than 1, or non-empty `wasm` gives the error "not a DATA.FLP of this version".
 2. `flopdy_codec::decode(text)` gives the Text_Stream; `bitmap::decode(bits)` gives the Bilevel_Bitmaps; `img::png1` makes a 1-bit PNG of each.
-3. Build Container_Mode 0 `Parts` with the Text_Stream compressed by zopfli deflate-raw (fewer iterations are acceptable here, nobody pays disk bytes for this page), the PNGs, the same Figures.
+3. Build Container_Mode 0 `Parts` with the Text_Stream compressed by zopfli gzip (few iterations; nobody pays disk bytes for this page, review point 35), the PNGs, the same Figures.
 4. `page::build_page(open_template, payload, carried = false)` and write the page. Default path `std::env::temp_dir()/flopdy-read.html`. Print the path.
 
 The page is exactly a `2a` page, so there is one viewer to maintain.
@@ -445,7 +446,7 @@ Property-based testing applies to the escape, the key, the Container, the Text_S
 - Img: `bilevel` on a small drawn picture; `png1` header (`IHDR` colour type 0, bit depth 1, one `IDAT`).
 - Latex: one test per command of the subset; one per rejected case (`\alpha`, unbalanced braces, `\text{a\b}`, nesting 9); `latex_cases.tsv` shared with Node; the committed cache is fully accepted or the rejected lines are listed.
 - Packer: `2a` page has no `WebAssembly`; `2b` page has it; `2c` root is `DATA.FLP` only; Formula with unknown stem stays a picture; empty cache; a Section with a reserved byte; unknown Pipeline list.
-- Template: size at most 51,200; no `http://` or `https://`; placeholders once; Carried_Block and Math_Block markers paired.
+- Template: no `http://` or `https://`; placeholders once; Carried_Block and Math_Block markers paired.
 - Reader_Wasm: host tests of `decode_slice` and `decode_bitmaps_slice` on garbage and valid data; export test through the C ABI as in Iteration 1.
 - `wasm_check.js`: loads `reader/reader.wasm` in Node, decodes a Codec stream and a Bitmap_Stream made by the current encoder (the Rust test writes them to `target/tmp` and runs Node), compares the bytes.
 - `open_check.js`: builds a page with a small Pack (Rust test writes it to `target/tmp`), evaluates the template literal under the windows-1252 decoding of Node's `TextDecoder`, runs `openPayload`, `parseContainer`, `decodeText` (`2a`: `DecompressionStream`; `2b`: the WASM) and `sections`, and compares with the expected Text_Stream; runs `mathml` over the cache.
@@ -482,7 +483,7 @@ cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it2a 2a    
 | 9 | Text_Stream with `title`, U+0001, body, Ref_Tokens after each U+FFFC; sections split by U+0000 | JSON; HTML fragments; a separate picture list | JSON and HTML add quotes and tags to every Section. A separate list would need its own compression and a second index. Control bytes cannot appear in book text (checked, error if they do). Same idea as Iteration 1 decision 4. |
 | 10 | Formula_Text carries the LaTeX at every use | A table of LaTeX with ids | The Codec codes a repeat in a few bits; a table costs ids and a second parser. |
 | 11 | One text stream for all Sections | One stream per Section (baseline) | One stream compresses better; the page shows "Opening disk…" while it decodes. A damaged stream loses the Disk, as it would at the Reserve level anyway. |
-| 12 | `2a` text as zopfli deflate-raw | gzip as in the baseline | Same decoder, 18 bytes less per stream. The baseline keeps gzip for unchanged images. |
+| 12 | `2a` text as zopfli gzip | deflate-raw | Raw deflate saves 18 bytes but loses the CRC-32 that protects the words (rule 1); the user asked for max gzip. Review point 3. |
 | 13 | Container with mode byte and varint lengths | Fixed 32-bit lengths; JSON manifest | Varints cost 1 to 3 bytes per part; fixed lengths cost 4. JSON needs a parser and quotes. |
 | 14 | Figures and PNGs sit in the Container as raw bytes; the page builds `data:` URLs | `blob:` URLs; `<img src="I/n">` files | `blob:` AVIF fails in Firefox on `file://` (prototype). Separate files break the one-file rule. |
 | 15 | Math_Renderer in JavaScript in the page; Rust holds Latex_Check only; shared corpus ties them | MathML made in Rust and carried; Rust renderer in the WASM | Carried MathML is about 10 times the LaTeX before compression. A WASM renderer cannot serve `2a`. The cost of two parsers is paid by a corpus test. |
@@ -491,7 +492,7 @@ cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it2a 2a    
 | 18 | Formula cache embedded with `include_str!` | Read at run time | Same reason as decision 23 of Iteration 1; the bench runs from any directory and stays deterministic. |
 | 19 | Bilevel threshold 140, full height, trim empty columns | Keep greys; threshold 128; trim rows too | Greys cost about 930 bytes per Formula. Full height keeps the Formula on the text line. Threshold from the prototype; the look is checked by eye. |
 | 20 | One Bitmap_Stream for all bitmaps, two-template pixel model with a mixer, no reset | One stream per picture; PNG | A shape learned once helps all later ones; this is where the 62 bytes against 466 bytes comes from. |
-| 21 | `2a` uses the same bitmaps as 1-bit PNG, made with the `png` crate (already in the lock file through `image`) and zopfli | Hand-written PNG writer; `image` grey 8-bit | The `png` crate is already compiled in; a hand writer is more code than a dependency line. 8-bit grey is what costs 930 bytes. |
+| 21 | `2a` uses the same bitmaps as 1-bit PNG, from a hand-written writer (signature, IHDR, one zopfli IDAT, IEND; CRC-32 from the codec crate or a 10-line table). `png` is a dev-dependency only, for the round trip test | `png` as a direct dependency; `image` grey 8-bit | Keeps the dependency list of tech.md. 8-bit grey is what costs 930 bytes. Review point 31. |
 | 22 | BMP out of the WASM `decode_bitmaps` for `2b` | Canvas drawing; PNG made in WASM | BMP is the simplest file all three browsers show; a PNG writer in WASM is more bytes. |
 | 23 | WASM exports `alloc`, `dealloc`, `decode`, `decode_bitmaps`; `wasm-opt -Oz`; the built file is committed | Build in `build.rs`; `wasm-bindgen` | `build.rs` would need the WASM toolchain on every machine. `wasm-bindgen` glue costs tens of KB. |
 | 24 | Prefix_Search by binary search plus repair, memoised `fits` | Add Section by Section and rebuild each time; estimate the size | Rebuilding per Section runs the Codec hundreds of times. Estimates break the exact cluster rule. Repair keeps rule 2 true when sizes are not monotone. |
@@ -506,3 +507,32 @@ cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it2a 2a    
 ## Implementation notes
 
 (Filled in during the tasks. Record every deviation from this design here with the reason; do not edit `requirements.md`.)
+
+### Rulings after the plan review (2026-12-04, `target/review/spec-review.md`, 35 points)
+
+The user ruled on the review before the build. `requirements.md` was not yet approved, so it was edited where a ruling needed it (6.1, 6.3, 6.11 to 6.13, 3.3, 10.8 and the Glossary/Assumption 6). `tasks.md` was rewritten (new order: the codec gate is task 5, before `reader.wasm`; steering and hook are in task 12; the baseline guard is in every task that touches ingest, img, pack, bench or the codec).
+
+| Points | Ruling |
+|---|---|
+| 1, 2 | Accepted. Task 1.2 adds golden bytes before the arithmetic coder is factored out. `PictureSource` gets `bitmap(path)`; the test double returns a fixed bitmap per path. |
+| 3 | `2a` text is zopfli **gzip** (`DecompressionStream("gzip")`), not deflate-raw: the user asked for max gzip and the CRC-32 protects the words. The Decoder_Wasm stays deflate-raw (WebAssembly validation catches damage; no CRC needed). |
+| 4, 16 to 19 | Accepted. 4: browser-side check with html5ever in task 3.3. 16, 17: a magic byte `0xF2` opens the Container and so `DATA.FLP` (cost: 1 byte per Disk); `flopdy read` rejects a wrong magic. 18: the Node tests fail when `node` is missing, unless `FLOPDY_SKIP_NODE=1`. 19: memory and open time are measured in task 13. |
+| 5, 11 | Task 4.0 prints per-chapter sub-section counts and the predicted Fine totals before the code is written; the numbers are recorded below. |
+| 6 | When a Section has no heading, the Packer writes its title as `<book> · <stem>`, so equal stems of different books differ in the nav. Heading titles are unchanged. |
+| 7, 15 | `scripts/baseline-guard.sh` (SHA-1 of the four baseline images against Iteration 1) is in the Verify of every task that touches ingest, img, pack, bench or the codec. |
+| 8 | Minimum browsers are written down (Chrome and Edge 109, Firefox 113). The page shows raw LaTeX in `<code>` also when MathML is unsupported. |
+| 9 | Task 12 updates steering and `scripts/disk-budget-check.sh`. |
+| 10 | GLOSSARY.md gets Container, Fine Section, Escape key only if they appear in `docs/BENCHMARKS.md` (step 12.2). |
+| 12 | Reviewed: the escape table stands. |
+| 13, 14 | Task 3.3: html5ever parse of a page with all 256 bytes, plus a one-page smoke test in headless Chrome and Firefox (`scripts/browser-smoke.sh`). If headless cannot run, it is PENDING HUMAN and the work continues. |
+| 20 | The codec-vs-gzip gate is task 5, right after the Text_Stream exists and before `reader.wasm` is committed. It uses the first ~400,000 bytes of the Disk's Text_Stream; task 13 measures the real Pack text. |
+| 21 to 30 | Accepted. 21: task 3 tests use an in-test template. 22: `open_check.js` also runs on every `2a`/`2b` `OPEN.HTM` (task 11.3). 23: each task's commit holds its KIRO_LOG line. 24, 25: Verify lines use `grep` and `git diff` against the previous commit. 26: findings-vs-answers count. 27: `--test <file>` or function-name prefixes. 28: one Pipeline per command with `RAYON_NUM_THREADS=2`. 29: 24 cases for Properties 10 to 12. 30: 5.9 and 3.7/3.8 are tested in 9.1 and 11.3. |
+| 31 | The 1-bit PNG writer is hand-written; `png` is a dev-dependency only. |
+| 32 | `latex::check` is in the `flopdy` crate. `mathcheck` is therefore an example of `flopdy` (`cargo run -p flopdy --example mathcheck`), which includes `latex.rs` through `#[path]` because `flopdy` is a binary crate. |
+| 33 | The `open.html` size is a report line in `docs/BENCHMARKS.md`, not a SHALL. |
+| 34 | No change. |
+| 35 | `flopdy read` uses few zopfli iterations. |
+
+#### Fine_Split survey (task 4.0)
+
+(To be filled by task 4.0.)

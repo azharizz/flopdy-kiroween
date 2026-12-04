@@ -8,7 +8,7 @@ The three new Pipelines differ only in how the Reader decodes the text and the F
 
 | Pipeline | Reader kind | Text | Unread Formula pictures | Files on the Disk |
 |---|---|---|---|---|
-| `2a` | Built-in reader (self-opening) | max gzip (zopfli, deflate-raw), decoded by the browser (`DecompressionStream`) | 1-bit PNG | `OPEN.HTM` |
+| `2a` | Built-in reader (self-opening) | max gzip (zopfli, gzip format with CRC-32), decoded by the browser (`DecompressionStream("gzip")`) | 1-bit PNG | `OPEN.HTM` |
 | `2b` | Carried reader (self-opening) | Codec, decoded in the page by a WASM decoder that travels inside `OPEN.HTM` | one bitmap stream | `OPEN.HTM` |
 | `2c` | Installed reader | Codec, decoded by the native program `flopdy read` | one bitmap stream | `DATA.FLP` |
 
@@ -31,7 +31,7 @@ Terms below are specific to this spec.
 - **Pipeline_Name**: One of `baseline`, `2a`, `2b`, `2c`. The default is `baseline`. The name `1` is not a Pipeline_Name.
 - **Single_File_Pack**: A Pack whose files are exactly one file in the root of the Disk_Image and no directory (`OPEN.HTM` for `2a` and `2b`, `DATA.FLP` for `2c`).
 - **Container**: The binary format that holds all content of a Single_File_Pack. It is the whole of `DATA.FLP` and the Payload of `OPEN.HTM`. Layout in `design.md`.
-- **Container_Mode**: The first byte of the Container. `0` = browser-coded (text as deflate-raw, Formula pictures as 1-bit PNG). `1` = Codec-coded (text as Codec stream, Formula pictures as one Bitmap_Stream).
+- **Container_Mode**: The first byte of the Container. `0` = browser-coded (text as gzip, Formula pictures as 1-bit PNG). `1` = Codec-coded (text as Codec stream, Formula pictures as one Bitmap_Stream).
 - **Payload**: The Container bytes of a self-opening Disk, before XOR and escaping.
 - **Page_Payload**: The Payload after XOR with the Escape_Key and after escaping, as written inside the JavaScript string of `OPEN.HTM`.
 - **Escape_Key**: The one-byte XOR key, 0 to 255, chosen by Requirement 5.3.
@@ -45,7 +45,7 @@ Terms below are specific to this spec.
 - **Formula_Text**: A Formula carried as its LaTeX string inside the Text_Stream.
 - **Formula_Picture**: A Formula carried as a picture (`2a`: 1-bit PNG; `2b`, `2c`: one Bilevel_Bitmap in the Bitmap_Stream).
 - **Latex_Subset**: The LaTeX commands and characters that the Math_Renderer draws, defined in Requirement 10. A Formula whose LaTeX is outside it is a Formula_Picture.
-- **Latex_Check**: The Rust function `flopdy_codec::latex::check` that accepts exactly the Latex_Subset.
+- **Latex_Check**: The Rust function `flopdy::latex::check` (in the `flopdy` crate) that accepts exactly the Latex_Subset.
 - **Math_Renderer**: The JavaScript function in the Math_Block that turns an accepted LaTeX string into MathML.
 - **Bilevel_Bitmap**: A pure black-and-white picture of an unread Formula: ink or paper per pixel, full source height, empty left and right columns trimmed.
 - **Bitmap_Stream**: All Bilevel_Bitmaps of a Pack coded in ONE arithmetic-coded stream by a pixel-context model in the Codec crate.
@@ -94,7 +94,7 @@ Terms below are specific to this spec.
 
 1. THE Packer SHALL write the Pack of `2a` and `2b` as exactly one root file `OPEN.HTM`, and the Pack of `2c` as exactly one root file `DATA.FLP`, with no `I/` directory and no other entry.
 2. THE Packer SHALL count the Used_Clusters of a Single_File_Pack as `ceil(file length / 512)`, and `fat::write_image` SHALL report the same number (the Fat_Writer is the oracle).
-3. THE Container SHALL start with the byte Container_Mode, then the byte lengths of its parts as unsigned LEB128 varints, then the parts, in the layout fixed in `design.md`.
+3. THE Container SHALL start with one magic byte `0xF2` (format version 2), then the byte Container_Mode, then the byte lengths of its parts as unsigned LEB128 varints, then the parts, in the layout fixed in `design.md`.
 4. FOR ALL valid part lists, THE Container parser SHALL return the parts that the Container builder was given (round-trip property).
 5. IF a Container is truncated, has a length that runs past its end, has an unknown Container_Mode or has a varint longer than 10 bytes, THEN THE Container parser SHALL return an error and SHALL NOT panic.
 6. THE Container SHALL hold, in this order: the Decoder_Wasm (Container_Mode 1 inside `OPEN.HTM` only, else zero bytes), the compressed Text_Stream, the Bitmap_Stream (Container_Mode 1) or nothing (Container_Mode 0), every Figure as its AVIF bytes in Figure number order, and every 1-bit PNG in Formula picture number order (Container_Mode 0 only).
@@ -139,9 +139,9 @@ Terms below are specific to this spec.
 
 #### Acceptance Criteria
 
-1. THE Open_Template SHALL be one HTML file of at most 51,200 bytes (Carried_Block, Math_Block and all code included) that loads no script, style, font or image from the network and contains no `http://` or `https://` reference.
+1. THE Open_Template SHALL be one HTML file (Carried_Block, Math_Block and all code included; its size is a report line in `docs/BENCHMARKS.md`, not a limit) that loads no script, style, font or image from the network and contains no `http://` or `https://` reference.
 2. WHEN the Packer builds `2a`, THE Packer SHALL remove the Carried_Block from the page, so that no byte of WASM-loading code is paid for on a Built-in reader.
-3. THE Packer SHALL compress the Text_Stream of `2a` as one raw deflate stream with zopfli (maximum compression), and the page SHALL decode it with `DecompressionStream("deflate-raw")`.
+3. THE Packer SHALL compress the Text_Stream of `2a` as one gzip stream with zopfli (maximum compression), and the page SHALL decode it with `DecompressionStream("gzip")`, so that the CRC-32 of gzip checks the words.
 4. THE Packer SHALL carry every Formula_Picture of `2a` as a 1-bit PNG, and every Formula_Picture SHALL be the same Bilevel_Bitmap that `2b` and `2c` carry.
 5. WHEN `OPEN.HTM` is opened from a mounted Disk in Chrome, Edge or Firefox, THE page SHALL list the Sections in book order, and WHEN the teacher picks a Section, THE page SHALL show its text, its Figures, its Formula_Text as MathML and its Formula_Pictures. This check is PENDING HUMAN.
 6. THE page SHALL show Figures and Formula_Pictures from `data:` URLs made in the page, and SHALL NOT use `fetch`, `blob:` URLs or any second file.
@@ -149,6 +149,9 @@ Terms below are specific to this spec.
 8. IF the Payload cannot be decoded, THEN THE page SHALL show a message that says the disk could not be opened and why, instead of a blank page.
 9. IF one Section's picture cannot be decoded, THEN THE page SHALL show a marker naming the picture and SHALL keep the other Sections usable.
 10. THE page SHALL work with the Disk mounted read-only and SHALL write nothing.
+11. THE minimum browser versions SHALL be written in `docs/BENCHMARKS.md` and in the page's error message: Chrome and Edge 109 or newer, Firefox 113 or newer (`DecompressionStream` with `gzip` and `deflate-raw`, MathML Core, `TextDecoder("windows-1252")`). Safari is not covered.
+12. WHEN the browser does not support MathML or `mathml` throws, THE page SHALL show the raw LaTeX in a `<code>` element.
+13. WHEN a Section title is the file stem (no heading), THE Packer SHALL write the Text_Stream title as `<book> · <stem>` (book name, space, U+00B7, space, file stem), so that the nav can tell equal stems of different books apart. The words of the book are not changed: the stem is not book text.
 
 ### Requirement 7: Codec for the text (`2b`, `2c`)
 
@@ -158,7 +161,7 @@ Terms below are specific to this spec.
 
 1. THE Packer SHALL compress the Text_Stream of `2b` and `2c` with `flopdy_codec::encode`.
 2. THE Codec SHALL keep the properties of Iteration 1: round trip, determinism, errors without panic, and `std`-only code that builds for `wasm32-unknown-unknown`.
-3. WHEN the Text_Stream of the 10% Reserve Pack of `2b` of the Science_Disk and of the Maths_Disk is compressed by the Codec and by zopfli deflate-raw, THE Codec output SHALL be at most 0.75 times the zopfli output on each Disk (at least 25% smaller). The expected value is about 0.70.
+3. WHEN the Text_Stream of the 10% Reserve Pack of `2b` of the Science_Disk and of the Maths_Disk is compressed by the Codec and by zopfli gzip, THE Codec output SHALL be at most 0.75 times the zopfli output on each Disk (at least 25% smaller). The expected value is about 0.70.
 4. THE Flopdy_CLI SHALL print, in the note lines of `2b` and `2c`, the Codec size, the zopfli size of the same Text_Stream and their ratio.
 5. IF the Codec in its Iteration 1 form misses the threshold of 7.3, THEN THE Codec SHALL be extended (more contexts, a long-repeat matcher) until it passes, and `design.md` SHALL record what was added. A change of the model SHALL change the stream magic from `FCM1` to `FCM2`.
 6. THE Codec SHALL use integer arithmetic only, so that the native decoder and the WASM decoder give identical bytes.
@@ -185,7 +188,7 @@ Terms below are specific to this spec.
 #### Acceptance Criteria
 
 1. THE Packer SHALL write the Pack of `2c` as one file `DATA.FLP` holding a Container of Container_Mode 1 with a Decoder_Wasm part of zero bytes, and no page.
-2. WHEN `flopdy read <DATA.FLP> [<out.html>]` runs, THE Flopdy_CLI SHALL parse the Container, decode the Codec text and the Bitmap_Stream with the native Codec, build a Container_Mode 0 Container (text as deflate-raw, Formula_Pictures as 1-bit PNG, Figures as they are) and write a page made from the Open_Template without the Carried_Block.
+2. WHEN `flopdy read <DATA.FLP> [<out.html>]` runs, THE Flopdy_CLI SHALL parse the Container, decode the Codec text and the Bitmap_Stream with the native Codec, build a Container_Mode 0 Container (text as gzip, Formula_Pictures as 1-bit PNG, Figures as they are) and write a page made from the Open_Template without the Carried_Block.
 3. WHEN `<out.html>` is not given, THE Flopdy_CLI SHALL write the page to `flopdy-read.html` in the system temporary directory. THE Flopdy_CLI SHALL print the path it wrote and SHALL NOT write to the folder of `DATA.FLP`.
 4. THE page from `flopdy read` SHALL show the same Sections, text, Figures and Formulas as the page of `2a` would show for the same Pack.
 5. IF the file is missing, unreadable or not a valid Container, or the Codec stream is damaged, THEN THE Flopdy_CLI SHALL exit with status 1 and print the file name and the reason.
@@ -206,7 +209,7 @@ Terms below are specific to this spec.
 5. THE Latex_Check SHALL return an error that names the first position and the reason for any LaTeX outside the Latex_Subset, SHALL NOT panic on any input (also not on invalid UTF-8 bytes or very deep nesting), and SHALL work on bytes, not on `str` slices.
 6. THE Math_Renderer SHALL turn every string the Latex_Check accepts into well-formed MathML, escaping `<`, `>` and `&` in text, and SHALL give a multi-line string (`\\`, `&`) as an aligned table.
 7. FOR ALL strings, THE Math_Renderer in Node and THE Latex_Check SHALL agree on accept or reject, over the shared corpus `crates/flopdy/tests/fixtures/latex_cases.tsv` and over all lines of the Formula cache.
-8. THE Codec crate SHALL provide the example `mathcheck`: `cargo run -p flopdy-codec --example mathcheck -- <cache.tsv> <out.html>` writes one HTML page that shows, for every line of the cache, its number, its LaTeX, the result of the Latex_Check and the rendering by the Math_Renderer code taken from the Math_Block, so that a person can check the 250 readings by eye. The check by eye is PENDING HUMAN.
+8. THE `flopdy` crate SHALL provide the example `mathcheck` (it includes `latex.rs` with `#[path]`, because `flopdy` is a binary crate; the Latex_Check lives in `flopdy`, not in the Codec crate, so that it is not compiled into the Decoder_Wasm): `cargo run -p flopdy --example mathcheck -- <cache.tsv> <out.html>` writes one HTML page that shows, for every line of the cache, its number, its LaTeX, the result of the Latex_Check and the rendering by the Math_Renderer code taken from the Math_Block, so that a person can check the 250 readings by eye. The check by eye is PENDING HUMAN.
 9. WHEN a Formula has several uses in the packed Sections, THE Packer SHALL write the LaTeX at each use, and the Bench_Table_V2 SHALL count the Formula once.
 10. `formulas/README.md` SHALL be updated to say that the picture name in the file is the file stem, that `2a`, `2b` and `2c` read the file and the baseline does not, and how to add entries.
 
@@ -286,7 +289,7 @@ Terms below are specific to this spec.
 3. **Formula count of the prototype.** The prototype's "245 as text" counts distinct LaTeX strings (the 250 readings hold 245 distinct strings). Requirement 13.3 counts distinct pictures, so the measured value may be up to 5 higher. The note line prints both.
 4. **Latex_Subset is what the 250 readings use.** It is the set of commands in the committed cache plus nothing else (YAGNI). A new reading with another command falls back to a picture until the subset and the Math_Renderer grow together. The prototype's longer symbol table is not copied.
 5. **Math is drawn by JavaScript in the page; Rust only checks.** The Math_Renderer lives once, in the Open_Template. The Rust side holds only the Latex_Check (needed by the Packer to decide text or picture) and the `mathcheck` example. The two are tied together by a shared corpus (Requirement 10.7). The alternative, MathML made in Rust inside the WASM decoder, cannot serve `2a`.
-6. **Browser-coded text uses deflate-raw, not gzip.** It saves 18 bytes per stream and RESEARCH §6.9 lists both. The Iteration 1 template stays on gzip because the baseline must not change.
+6. **Browser-coded text uses gzip (ruling of the user, after the plan review).** The earlier draft chose deflate-raw to save 18 bytes; that loses the CRC-32 that protects the words, and the user asked for max gzip. The Decoder_Wasm stays deflate-raw (WebAssembly validation catches damage). The Iteration 1 template stays on gzip too.
 7. **One text stream, not one per Section.** One stream compresses better than many, and `2a` needs no per-Section fallback because a damaged stream is a damaged Disk. The cost is that the whole text is decoded at open time (with the Codec, a few seconds; the page shows "Opening disk…").
 8. **Bitmap threshold 140** is taken from the prototype. It is a fixed number; the Readable floor is judged by eye.
 9. **Windows-1252 and the five undefined bytes.** The Encoding Standard maps 0x81, 0x8D, 0x8F, 0x90 and 0x9D to U+0081, U+008D, U+008F, U+0090 and U+009D, so they need no escape. The three target browsers follow the standard, but this is PENDING HUMAN. If one fails, those five bytes are written as `\x81` style escapes (about 6% more overhead) and `design.md` records the change.

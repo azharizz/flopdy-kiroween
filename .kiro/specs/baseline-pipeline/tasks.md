@@ -83,5 +83,5 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - _Requirements: 9.1, 9.11, 12.1 to 12.7_
   - Verify: `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1 && shasum ../data/out-it1/*.img`
 
-- [ ] 12. Final check
+- [x] 12. Final check
   - Verify: `cargo build --workspace && cargo test --workspace`

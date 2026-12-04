@@ -210,8 +210,11 @@ mod tests {
                 prop_assert_eq!((tw, th), (w, h));
             } else {
                 prop_assert_eq!(tw.max(th), MAX_SIDE);
-                let (a, b) = (tw as f64 / th as f64, w as f64 / h as f64);
-                prop_assert!((a / b - 1.0).abs() < 0.5 / tw.min(th) as f64 + 1e-9);
+                // Each side is within one pixel of the exact scaled value.
+                let k = MAX_SIDE as f64 / w.max(h) as f64;
+                prop_assert!((tw as f64 - w as f64 * k).abs() <= 1.0);
+                prop_assert!((th as f64 - h as f64 * k).abs() <= 1.0);
+                prop_assert!(tw <= w && th <= h);
             }
         }
     }

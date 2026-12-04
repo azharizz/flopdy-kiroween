@@ -438,3 +438,12 @@ fsck.fat -n ../data/out-it1/science-r10.img
 | 21 | Formula cache: split at first TAB, LF lines, empty LaTeX allowed, empty line is an error | Quoted/escaped TSV; JSON lines | Required format is `name TAB latex`. Escaping adds a second format for little gain; LaTeX has no LF in practice. |
 | 22 | Bench prints extra note lines (first Section not fitted) after the table; `docs/BENCHMARKS.md` is written from this output, with the command and date | Generate the document from the CLI | Requirement 12 needs hand-written context (date, structure for later Iterations). The CLI table stays exactly as specified. |
 | 23 | `reader/builtin.html` embedded in the binary with `include_str!` | Read from disk at run time | Runs correctly from any working directory, so `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1` works from the workspace root. |
+
+## Implementation notes (tasks 6 to 12)
+
+- The Cache directory is `cache` next to the extracted directory (`../data/cache` for `../data/extracted`).
+- `reader/builtin.html` is checked by `crates/flopdy/tests/reader_template.rs`; the Node decode check is `tests/reader_check.js` and is skipped when `node` is missing.
+- The Packer re-checks the cluster model against `fatfs` in `pack::run`; `pack::baseline` has no disk limit so tests can probe a budget above the disk.
+- `flate2` is a dev-dependency, used only to gunzip in the Packer tests.
+- The Property 8 test checks each side is within one pixel of the exact scaled value (a ratio check fails when a side is clamped to 1).
+- The read-back check of the four real images is the ignored test `bench::tests::real_images_read_back`.

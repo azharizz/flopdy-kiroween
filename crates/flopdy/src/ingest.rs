@@ -7,8 +7,11 @@
 //! 1. Spine items are read in order. Skipped: id `nav` or starting with `fm`,
 //!    id `imageAttrib`, href containing `frontmatter`, `front-matter`, `attrib`
 //!    or `nav`, and any media type that is not XHTML.
-//! 2. A Section starts at each `h1` or `h2` and runs to the next one. Text
-//!    before the first heading of a file forms a Section titled with the file
+//! 2. A Section is a whole chapter. In each spine document, every
+//!    `<div class="section">` with an `h1` as a direct child starts a Section,
+//!    which runs to the next such div. Content before the first one joins the
+//!    first Section. A document with no such div is a single Section. The
+//!    title is the first non-empty `h1` or `h2` of the Section, else the file
 //!    stem. A Section with no text and no pictures is dropped.
 //! 3. Text: skip `head`, `script`, `style`, `nav`; blank line (`\n\n`) between
 //!    blocks; whitespace runs collapse to one space.
@@ -190,6 +193,8 @@ struct Walk<'a> {
     pictures: Vec<PictureRef>,
     title: Option<String>,
     cur: String,
+    /// True once this file's first chapter div has been entered.
+    chapter_open: bool,
     error: Option<IngestError>,
 }
 
@@ -229,8 +234,11 @@ impl Walk<'_> {
         self.blocks.clear();
     }
 
-    fn start_section(&mut self) {
-        self.finish_section();
+    /// A chapter div: `<div class="section">` with an `h1` child element.
+    fn is_chapter(el: ElementRef<'_>) -> bool {
+        el.value().name() == "div"
+            && el.value().attr("class").map(|c| c.split_whitespace().any(|t| t == "section")).unwrap_or(false)
+            && el.children().filter_map(ElementRef::wrap).any(|c| c.value().name() == "h1")
     }
 
     fn resolve(&self, src: &str) -> Option<(String, PathBuf)> {
@@ -274,14 +282,28 @@ impl Walk<'_> {
                 self.cur.push(MARKER);
                 self.pictures.push(PictureRef { key, path, kind, block });
             }
-            "h1" | "h2" => {
-                self.start_section();
+            "div" if Self::is_chapter(el) => {
+                if self.chapter_open {
+                    self.finish_section();
+                }
+                self.chapter_open = true;
+                self.flush_block();
                 self.children(el);
                 self.flush_block();
-                let t = self.blocks.last().cloned().unwrap_or_default();
-                let t: String = t.chars().filter(|c| *c != MARKER).collect();
-                let t = t.trim().to_string();
-                self.title = Some(if t.is_empty() { "Untitled".to_string() } else { t });
+            }
+            "h1" | "h2" => {
+                self.flush_block();
+                let before = self.blocks.len();
+                self.children(el);
+                self.flush_block();
+                if self.title.is_none() && self.blocks.len() > before {
+                    let t = self.blocks.last().cloned().unwrap_or_default();
+                    let t: String = t.chars().filter(|c| *c != MARKER).collect();
+                    let t = t.trim();
+                    if !t.is_empty() {
+                        self.title = Some(t.to_string());
+                    }
+                }
             }
             "p" | "div" | "li" | "tr" | "h3" | "h4" | "h5" | "h6" | "table" | "ul" | "ol" | "figure" | "br"
             | "section" | "blockquote" | "pre" | "dl" | "dt" | "dd" | "caption" | "figcaption" => {
@@ -304,6 +326,59 @@ impl Walk<'_> {
     }
 }
 
+/// HTML elements that never have content; a `/>` on them means nothing.
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+];
+
+/// The books are XHTML: `<a .../>` or `<h1/>` is an empty element. An HTML
+/// parser reads it as an open tag, which can swallow the rest of the page
+/// (an open `<a>` is re-opened inside every later block). Rewrite each
+/// self-closing non-void tag as `<x ...></x>` before parsing.
+pub fn expand_self_closing(html: &str) -> String {
+    let b = html.as_bytes();
+    let mut out = String::with_capacity(html.len() + 1024);
+    let mut last = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'<' || i + 1 >= b.len() || !b[i + 1].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let name_end = (i + 1..b.len()).find(|&j| !(b[j].is_ascii_alphanumeric() || b[j] == b'-' || b[j] == b':')).unwrap_or(b.len());
+        // find the closing '>' outside quotes
+        let mut j = name_end;
+        let mut quote = 0u8;
+        while j < b.len() {
+            let c = b[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= b.len() {
+            break;
+        }
+        let name = &html[i + 1..name_end];
+        if b[j - 1] == b'/' && !VOID.contains(&name.to_ascii_lowercase().as_str()) {
+            out.push_str(&html[last..j - 1]);
+            out.push_str("></");
+            out.push_str(name);
+            out.push('>');
+            last = j + 1;
+        }
+        i = j + 1;
+    }
+    out.push_str(&html[last..]);
+    out
+}
+
 fn ingest_file(
     extracted: &Path,
     book: &Book,
@@ -311,7 +386,7 @@ fn ingest_file(
     html: &str,
     out: &mut Vec<Section>,
 ) -> Result<(), IngestError> {
-    let doc = Html::parse_document(html);
+    let doc = Html::parse_document(&expand_self_closing(html));
     let stem = file_rel
         .file_name()
         .and_then(|f| f.to_str())
@@ -328,6 +403,7 @@ fn ingest_file(
         pictures: Vec::new(),
         title: None,
         cur: String::new(),
+        chapter_open: false,
         error: None,
     };
     w.element(doc.root_element());
@@ -365,19 +441,20 @@ mod tests {
 </spine></package>"#;
 
     const ONE: &str = r#"<html><head><title>x</title><script>var a=1;</script></head><body>
-<p>Intro text before any heading.</p>
-<div class="section"><h2>First  heading</h2>
+<p>Intro text before any chapter.</p>
+<div class="section"><h1></h1><h1>First  chapter</h1>
 <p>Alpha beta <img class="math-inline" src="equation/e1.png"/> gamma.</p>
 <div class="figure"><img src="images/f1.jpg" alt="x"/></div>
-<h3>Small heading</h3>
+<h2>A heading inside</h2>
 <p>Delta</p>
-<h2>Second heading</h2>
+<div class="section"><h2>Sub section</h2><p>Sub text</p></div>
+</div>
+<div class="section"><h1>Second chapter</h1>
 <p>Epsilon <img src="images/f1.jpg"/> zeta.</p></div>
-<h1></h1><p/>
-<h2>Empty one</h2>
 </body></html>"#;
 
-    const TWO: &str = r#"<html><body><h1>Chapter</h1><p>Only text.</p><img src="../b/images/f2.jpg"/></body></html>"#;
+    /// No chapter div: one Section, however many headings.
+    const TWO: &str = r#"<html><body><h2>Chapter</h2><p>Only text.</p><h1>Not a split</h1><img src="../b/images/f2.jpg"/></body></html>"#;
 
     fn fixture() -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
@@ -400,31 +477,31 @@ mod tests {
         let t = fixture();
         let s = ingest(t.path(), &[BOOK]).unwrap();
         let titles: Vec<&str> = s.iter().map(|x| x.title.as_str()).collect();
-        // "Intro text" has no heading: titled with the file stem. A heading counts as text,
-        // so "Empty one" stays; the empty `<h1></h1>` has no text and is dropped.
-        assert_eq!(titles, vec!["one", "First heading", "Second heading", "Empty one", "Chapter"]);
-        assert_eq!(s.iter().map(|x| x.id).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+        // Two chapter divs in one.xhtml (intro joins the first); two.html has none.
+        assert_eq!(titles, vec!["First chapter", "Second chapter", "Chapter"]);
+        assert_eq!(s.iter().map(|x| x.id).collect::<Vec<_>>(), vec![0, 1, 2]);
         assert!(s.iter().all(|x| !x.text.contains("FRONT") && !x.text.contains("ATTRIB") && !x.text.contains("var a")));
-        assert_eq!(s[0].text, "Intro text before any heading.");
+        assert_eq!(s[2].text, "Chapter\n\nOnly text.\n\nNot a split\n\n\u{FFFC}");
     }
 
     #[test]
     fn markers_pictures_and_counts() {
         let t = fixture();
         let s = ingest(t.path(), &[BOOK]).unwrap();
-        let first = &s[1];
-        assert_eq!(first.text, format!("First heading\n\nAlpha beta {m} gamma.\n\n{m}\n\nSmall heading\n\nDelta", m = MARKER));
+        let first = &s[0];
+        let want = "Intro text before any chapter.\n\nFirst chapter\n\nAlpha beta {m} gamma.\n\n{m}\n\nA heading inside\n\nDelta\n\nSub section\n\nSub text";
+        assert_eq!(first.text, want.replace("{m}", &MARKER.to_string()));
         assert_eq!(first.text.matches(MARKER).count(), first.pictures.len());
         assert_eq!(first.pictures[0].kind, PictureKind::Formula);
         assert_eq!(first.pictures[1].kind, PictureKind::Figure);
         assert!(first.pictures[1].block);
         assert_eq!(first.pictures[0].key, "BookA/OPS/xhtml/b/equation/e1.png");
-        // words: First heading Alpha beta gamma. Small heading Delta = 8
-        assert_eq!(first.words, 8);
+        // words: 5 intro + 2 title + 3 + 3 + 1 + 2 + 2 = 18
+        assert_eq!(first.words, 18);
         // relative path with ../ resolves
-        assert_eq!(s[4].pictures[0].key, "BookA/OPS/xhtml/b/images/f2.jpg");
+        assert_eq!(s[2].pictures[0].key, "BookA/OPS/xhtml/b/images/f2.jpg");
         // same picture used twice has the same key
-        assert_eq!(s[2].pictures[0].key, first.pictures[1].key);
+        assert_eq!(s[1].pictures[0].key, first.pictures[1].key);
     }
 
     #[test]
@@ -441,9 +518,9 @@ mod tests {
         fs_copy_dir(&t.path().join("BookA"), &t.path().join("BookB"));
         let b = Book { name: "B", dir: "BookB" };
         let s = ingest(t.path(), &[b, BOOK]).unwrap();
-        assert_eq!(s.len(), 10);
-        assert!(s[..5].iter().all(|x| x.book == "B") && s[5..].iter().all(|x| x.book == "A"));
-        assert_eq!(s[9].id, 9);
+        assert_eq!(s.len(), 6);
+        assert!(s[..3].iter().all(|x| x.book == "B") && s[3..].iter().all(|x| x.book == "A"));
+        assert_eq!(s[5].id, 5);
     }
 
     fn fs_copy_dir(from: &Path, to: &Path) {
@@ -513,6 +590,42 @@ mod tests {
         assert_eq!(classify(Some("math-inlinex"), "images/a.png"), PictureKind::Figure);
     }
 
+    #[test]
+    fn self_closing_tags_are_empty_elements() {
+        assert_eq!(expand_self_closing(r#"<a href="x/y"/><p/><img src="a"/><h1 class="t"/>"#),
+            r#"<a href="x/y"></a><p></p><img src="a"/><h1 class="t"></h1>"#);
+        assert_eq!(expand_self_closing(r#"<p title="a/>b">x</p>"#), r#"<p title="a/>b">x</p>"#);
+        let t = fixture();
+        // an unclosed-looking <a/> must not wrap the next chapter's h1
+        let html = r#"<html><body><div class="section"><h1>One</h1><p><a href="u"/>x</p></div>
+<div class="section"><h1>Two</h1><p>y</p></div></body></html>"#;
+        write(&t.path().join("BookA/OPS/xhtml/b/two.html"), html);
+        let s = ingest(t.path(), &[BOOK]).unwrap();
+        assert_eq!(s.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), vec!["First chapter", "Second chapter", "One", "Two"]);
+    }
+
+    #[test]
+    fn chapter_div_needs_an_h1_child() {
+        let t = fixture();
+        let html = r#"<html><body><div class="section"><h2>Only h2</h2><p>a</p></div>
+<div class="section"><div><h1>Nested h1</h1></div><p>b</p></div></body></html>"#;
+        write(&t.path().join("BookA/OPS/xhtml/b/two.html"), html);
+        let s = ingest(t.path(), &[BOOK]).unwrap();
+        assert_eq!(s.len(), 3, "two.html stays one Section");
+        assert_eq!(s[2].title, "Only h2");
+    }
+
+    /// Real data: one Section per chapter. Run with `-- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_section_counts() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/extracted"));
+        let science = ingest(dir, &benchmark_books(DiskKind::Science)).unwrap();
+        let maths = ingest(dir, &benchmark_books(DiskKind::Maths)).unwrap();
+        assert_eq!(science.len(), 55, "science Sections (Gr6, Gr5, Gr4)");
+        assert_eq!(maths.len(), 96, "maths Sections (Gr10)");
+    }
+
     /// Real data: needs `../data/extracted`. Run with `-- --ignored`.
     #[test]
     #[ignore]
@@ -524,7 +637,7 @@ mod tests {
             let words: usize = s.iter().map(|x| x.words).sum();
             let formulas: usize = s.iter().flat_map(|x| &x.pictures).filter(|p| p.kind == PictureKind::Formula).count();
             eprintln!("{disk:?}: {} sections, {words} words, {pics} pictures, {formulas} formulas", s.len());
-            assert!(s.len() > 20 && words > 10_000);
+            assert!(s.len() > 50 && words > 10_000);
             assert!(s.iter().all(|x| x.text.matches(MARKER).count() == x.pictures.len()));
         }
     }

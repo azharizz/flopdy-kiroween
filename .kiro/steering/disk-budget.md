@@ -1,6 +1,6 @@
 ---
 inclusion: fileMatch
-fileMatchPattern: ["crates/flopdy/src/pack.rs", "crates/flopdy/src/container.rs", "crates/flopdy/src/page.rs", "crates/flopdy/reader/**", "reader/**", "crates/codec/**"]
+fileMatchPattern: ["crates/codec/**", "crates/flopdy/src/pack.rs", "crates/flopdy/src/fat.rs", "crates/flopdy/src/container.rs", "crates/flopdy/src/page.rs", "crates/flopdy/src/ingest.rs", "crates/flopdy/src/img.rs", "crates/flopdy/src/bench.rs", "crates/flopdy/src/read.rs", "reader/**"]
 ---
 # Disk budget
 
@@ -21,7 +21,7 @@ Every byte here is paid for in textbook pages a child can no longer read.
   written; LFN would double directory cost).
 - Reader code is budget: `reader/builtin.html` (baseline) stays at most 51,200 bytes. The size of
   `reader/open.html` is a report line, not a limit. Reader KB is reported in every bench row. The
-  carried decoder `reader/reader.wasm` (32,096 bytes raw, 2b only) and the escape overhead of
+  carried decoder `reader/reader.wasm` (32,097 bytes raw, 2b only) and the escape overhead of
   `OPEN.HTM` are reported in `docs/BENCHMARKS.md`.
 - A codec or packer change re-runs `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1`
   and states the before/after Content per disk.

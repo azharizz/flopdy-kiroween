@@ -142,12 +142,12 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
   - _Requirements: 15.1, 15.4_
   - Verify: `TMPDIR=$PWD/target/tmp cargo build --workspace && TMPDIR=$PWD/target/tmp cargo test --workspace`
 
-- [ ] 15. Review with flopdy-reviewer
+- [x] 15. Review with flopdy-reviewer
   - Start the agent `flopdy-reviewer` for the spec `self-opening-disk` (it reads, runs tests and the bench, and never writes). Save its report as `docs/REVIEW_it2.md` (the developer or the conductor writes the file; the reviewer does not) and list in `docs/KIRO_LOG.md` that the review ran and what it found.
   - _Requirements: 15.3_
   - Verify: `test -s docs/REVIEW_it2.md && git log --oneline -1 -- docs/REVIEW_it2.md`
 
-- [ ] 16. Answer the reviewer's findings
+- [x] 16. Answer the reviewer's findings
   - For every finding under Wrong, Missing and Unverified in `docs/REVIEW_it2.md`: fix it with a test first, or say in `docs/REVIEW_it2.md` why it stands (one line, with evidence), or mark it PENDING HUMAN. Re-run the Verify commands of the tasks touched; re-run the bench if a number could change and then append a correction under `## Iteration 2` (never edit earlier text). One commit per fix.
   - _Requirements: 15.3, 15.4_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test --workspace` and `grep -c '^### ' docs/REVIEW_it2.md` equals `grep -c '^Answer:' docs/REVIEW_it2.md` (every finding heading has an `Answer:` line).

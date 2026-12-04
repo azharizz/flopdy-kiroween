@@ -183,6 +183,14 @@ fn run_disk(
     Ok(rows)
 }
 
+/// The Formula cache for a Pipeline: empty for the baseline, which never reads it.
+fn load_formulas(pipeline: &str) -> Result<std::collections::HashMap<String, String>, String> {
+    if pipeline == "baseline" {
+        return Ok(Default::default());
+    }
+    crate::formula_cache::parse(FORMULA_CACHE).map(|c| c.entries.into_iter().collect()).map_err(|e| e.to_string())
+}
+
 /// Runs the CLI. `args` excludes the program name. Returns the exit code.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     if args.first().map(String::as_str) != Some("bench") || args.len() < 3 || args.len() > 4 {
@@ -207,15 +215,11 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let cache = extracted.parent().map(|p| p.join("cache")).unwrap_or_else(|| "cache".into());
     let enc = FileEncoder { cache: Cache::new(cache) };
     // The Formula cache is read only by the new Pipelines (the baseline never looks at it).
-    let formulas: std::collections::HashMap<String, String> = if pipeline == "baseline" {
-        Default::default()
-    } else {
-        match crate::formula_cache::parse(FORMULA_CACHE) {
-            Ok(c) => c.entries.into_iter().collect(),
-            Err(e) => {
-                let _ = writeln!(err, "error: formulas/gr10-maths.tsv: {e}");
-                return 1;
-            }
+    let formulas = match load_formulas(pipeline) {
+        Ok(f) => f,
+        Err(e) => {
+            let _ = writeln!(err, "error: formulas/gr10-maths.tsv: {e}");
+            return 1;
         }
     };
     let assets = Assets { builtin_template: TEMPLATE, open_template: OPEN_TEMPLATE, reader_wasm: READER_WASM, formulas: &formulas };
@@ -402,6 +406,12 @@ mod tests {
             prop_assert_eq!(&v[7..], &c[6..]);
             prop_assert!(format_table_v2(&[r]).lines().next().unwrap().contains("| Formulas | Formulas (as text) | Reader KB |"));
         }
+    }
+
+    #[test]
+    fn bench_baseline_never_reads_the_formula_cache() {
+        assert!(load_formulas("baseline").unwrap().is_empty());
+        assert!(!load_formulas("2a").unwrap().is_empty());
     }
 
     #[test]

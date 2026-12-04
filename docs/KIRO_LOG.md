@@ -36,3 +36,4 @@ What Kiro did and found, newest last.
 - Note: Kiro Crew does not enforce agent tool limits. The reviewer's no-write rule is instructions plus allowed and denied shell lists.
 
 Add an entry for every Kiro run that changes code, specs or results.
+- 2026-12-04 Tasks 15 and 16 (review): flopdy-reviewer ran on `self-opening-disk` (tests, ignored real-data tests, warm bench all matched). Findings answered in `docs/REVIEW_it2.md`: requirements amendments recorded, hook matcher and steering pattern fixed, reader.wasm size corrected to 32,097, dead-code warnings in `fat.rs` scoped away, test `bench_baseline_never_reads_the_formula_cache` added, BENCHMARKS note appended. Findings 9 to 17 are PENDING HUMAN; finding 7 skipped by the user.

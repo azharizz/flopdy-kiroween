@@ -154,17 +154,20 @@ pub fn write_image(files: &DiskFiles) -> Result<(Vec<u8>, DiskStats), FatError> 
 }
 
 /// Statistics of an existing image (total and used data clusters).
+#[allow(dead_code)]
 pub fn image_stats(image: &[u8]) -> Result<DiskStats, FatError> {
     let mut cur = Cursor::new(image.to_vec());
     let fs = FileSystem::new(&mut cur, FsOptions::new())?;
     stats_of(&fs)
 }
 
+#[allow(dead_code)]
 fn short_name<IO: fatfs::ReadWriteSeek>(e: &fatfs::DirEntry<'_, IO>) -> String {
     String::from_utf8_lossy(e.short_file_name_as_bytes()).into_owned()
 }
 
 /// Reads every file back (for tests and checks).
+#[allow(dead_code)]
 pub fn read_back(image: &[u8]) -> Result<DiskFiles, FatError> {
     let mut cur = Cursor::new(image.to_vec());
     let fs = FileSystem::new(&mut cur, FsOptions::new())?;

@@ -239,3 +239,5 @@ a549a6174bf4a8599f65f1ef71a14ae7d6fd3fe1  2a maths-r10.img
 f6187929ad3d717ed51c679de1ebcaa8e2cc239b  2c science-r10.img
 bb04e830bdc53ffe32f219643a3b5c742c500d7c  2c maths-r10.img
 ```
+
+Note (review fix, Iteration 2): in the "first Section not fitted" notes, a title that is a bare file stem prints without the "<book> · " prefix. The Section is the same; only the label is shorter.

@@ -298,3 +298,10 @@ Terms below are specific to this spec.
 12. **Contiguous prefix.** The Prefix_Search keeps the Iteration 1 rule of stopping at the first Section that does not fit. Skipping ahead to fill the last bytes is left to a later Iteration.
 13. **Figures are unchanged.** AVIF, 320 px, quality 35. Figures are now 65% to 90% of each Disk; changing them is a later Iteration.
 14. **Search cost.** Each probe of the Prefix_Search runs the Codec on the whole Text_Stream of the candidate. Runs are slower than the baseline; this is accepted for the benchmark and noted in `BENCHMARKS.md`.
+
+## Amendments
+
+Each change below was made after the build started. Each one was approved by the user, 2026-12-04.
+
+- **11.5** (commit 79fcc93): the Bitmap_Stream pixel limit went from 2^24 to 2^28. Reason: the real Maths Disk has 75,139,156 pixels, which gave decoder error 5.
+- **5.4 and 5.8** (commit 6b180bd): the escape comes after `<` (`<\/`, `<\!`) instead of before it (`\<`). Reason: `\<` left `</` visible to the HTML tokenizer.

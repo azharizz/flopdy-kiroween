@@ -31,7 +31,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 11.3 to 11.5, 7.6_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy-codec` (golden and bitmap tests report more than 0 tests) `&& sh scripts/baseline-guard.sh`
 
-- [ ] 2. Latex_Check and shared corpus
+- [x] 2. Latex_Check and shared corpus
   - [ ] 2.1 Tests first: create `crates/flopdy/tests/fixtures/latex_cases.tsv` (columns `ok` or `bad`, TAB, LaTeX; at least one case per command of the subset, the rejected cases of design.md, and 20 lines taken from the cache). In `crates/flopdy/src/latex.rs` (unit tests, names start with `latex_`): Property 9 (generator of accepted strings is accepted; mutated and random bytes never panic; nesting 9 is rejected; error carries a position), the corpus test, and a test that all 250 lines of `formulas/gr10-maths.tsv` are accepted (list the rejected ones if any and decide).
     - `// Feature: self-opening-disk, Property 9: Latex_Check and Math_Renderer agree`
     - _Requirements: 10.4, 10.5, 10.7_

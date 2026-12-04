@@ -1,0 +1,72 @@
+ok	a+b=c
+ok	x^2
+ok	x_1^2
+ok	x^{10}
+ok	\frac{1}{2}
+ok	\sqrt{x}
+ok	\sqrt[3]{8}
+ok	\overline{3}
+ok	\dot{1}
+ok	\text{ cm}
+ok	\mathbb{N}
+ok	\mathbb{Z}
+ok	\mathbb{Q}
+ok	\mathbb{R}
+ok	\left(x\right)
+ok	1; 2; \ldots
+ok	\pi
+ok	\approx
+ok	\ne
+ok	\therefore
+ok	a\,b
+ok	\{1; 2\}
+ok	a & b \\ c & d
+ok	a<b
+ok	|x|
+ok	f'(x)
+ok	[1, 2)
+ok	
+ok	x^\pi
+ok	\frac{\sqrt{2}}{x^{2}}
+bad	\alpha
+bad	\frac{1}{2
+bad	\frac{1}
+bad	}
+bad	{
+bad	\text{a\b}
+bad	\text{a{b}}
+bad	\mathbb{X}
+bad	\left[
+bad	\right(
+bad	^2
+bad	x^
+bad	x^\frac{1}{2}
+bad	#
+bad	\sqrt[3]
+bad	{a}
+bad	\overline{\overline{\overline{\overline{\overline{\overline{\overline{\overline{\overline{x}}}}}}}}}
+bad	\begin{x}
+bad	a\\b\c
+bad	a$b
+bad	a~b
+bad	x^{
+ok	\mathbb{N}
+ok	b
+ok	0,\dot{3} = 0,\overline{3} = 0,333...
+ok	10
+ok	9x = 3
+ok	-\frac{12}{3} = -4
+ok	0,651268962154862...
+ok	\frac{5}{6}
+ok	\frac{a}{14} = \frac{\sqrt{2}}{14}
+ok	555
+ok	0,2589
+ok	\frac{25}{45}
+ok	2\frac{1}{9}
+ok	3,\overline{93}
+ok	2,78974526
+ok	12,566
+ok	6,324|55532\ldots
+ok	\frac{1}{27}
+ok	A_{ABCDE} &= A_{ABDE} + A_{BCD} \\ &= l^2 + \frac{1}{2}bh \\ &= \pi^2 + \frac{1}{2}\pi^2 \\ &= 14,8044...
+ok	31

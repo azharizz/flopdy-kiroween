@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "pre-commit-gate",
+      "description": "Steering asks, hooks enforce: before the agent runs `git commit`, run every test and block the commit on failure.",
+      "trigger": "PreToolUse",
+      "matcher": "shell|execute_bash",
+      "timeout": 900,
+      "action": {
+        "type": "command",
+        "command": "scripts/pre-commit-gate.sh"
+      }
+    }
+  ]
+}

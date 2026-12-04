@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "disk-budget-check",
+      "description": "A file that decides what goes on every Disk was saved (packer, FAT image, Reader page): run the tests, check the Reader page budget and print the real Used / budget table.",
+      "trigger": "PostFileSave",
+      "matcher": "(crates/flopdy/src/(pack|fat)\\.rs|crates/flopdy/reader/.*|reader/.*)$",
+      "timeout": 900,
+      "action": {
+        "type": "command",
+        "command": "scripts/disk-budget-check.sh"
+      }
+    }
+  ]
+}

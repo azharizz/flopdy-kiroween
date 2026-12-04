@@ -66,9 +66,9 @@ fn bitmap_empty_list_and_size_limits() {
     assert_eq!(decode(&encode(&[])).unwrap(), vec![]);
     // 1 picture, width 5000: over the side limit, rejected before any allocation
     assert!(decode(&[1, 0x88, 0x27, 1, 0, 0, 0, 0, 0]).is_err());
-    // 2^13 x 2^12 pictures declared in total beyond 2^24 pixels
-    let mut d = vec![5u8];
-    for _ in 0..5 {
+    // 17 pictures of 4096 x 4096 declare more than 2^28 pixels in total
+    let mut d = vec![17u8];
+    for _ in 0..17 {
         d.extend_from_slice(&[0x80, 0x20, 0x80, 0x20]); // 4096 x 4096
     }
     d.extend_from_slice(&[0; 8]);

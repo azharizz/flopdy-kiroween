@@ -2,8 +2,9 @@
 //! the page of a `2a` Disk, using the native Codec (self-opening-disk requirement 9).
 //!
 //! The page is an ordinary `2a` page (one viewer to maintain): text as gzip, Formula
-//! pictures as 1-bit PNG, Figures as they are. Nobody pays disk bytes for it, so zopfli
-//! runs with one iteration. The command writes the page and prints its path; it does
+//! pictures as 1-bit PNG (stored, not compressed: zopfli needs minutes for 5,000 tiny
+//! pictures), Figures as they are. Nobody pays disk bytes for it, so the text gets one
+//! zopfli iteration. The command writes the page and prints its path; it does
 //! not open a browser.
 
 #![allow(dead_code)]
@@ -48,7 +49,7 @@ pub fn convert(data: &[u8], open_template: &str) -> Result<Vec<u8>, ReadError> {
         text: gz,
         bits: Vec::new(),
         figures: p.figures,
-        pngs: bitmaps.iter().map(img::png1).collect(),
+        pngs: bitmaps.iter().map(img::png1_stored).collect(),
     };
     Ok(page::build_page(open_template, &container::build(&parts), false)?)
 }
@@ -146,7 +147,7 @@ mod tests {
         flate2::read::GzDecoder::new(&parts.text[..]).read_to_end(&mut text).unwrap();
         assert_eq!(text, stream);
         assert_eq!(parts.figures, vec![vec![9, 8, 7]]);
-        assert_eq!(parts.pngs, bitmaps().iter().map(img::png1).collect::<Vec<_>>());
+        assert_eq!(parts.pngs, bitmaps().iter().map(img::png1_stored).collect::<Vec<_>>());
     }
 
     #[test]
@@ -220,5 +221,34 @@ mod tests {
         let (c, o, _) = run(&[src.to_str().unwrap(), dest.to_str().unwrap()]);
         assert_eq!((c, o.trim()), (0, dest.to_str().unwrap()));
         assert!(dest.is_file());
+    }
+
+    /// Real data: where does `flopdy read` spend its time? Needs `target/tmp/x/DATA.FLP`
+    /// (extracted from a `2c` image). `-- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn read_real_timing() {
+        use std::time::Instant;
+        let data = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/tmp/x/DATA.FLP")).unwrap();
+        let t = Instant::now();
+        let p = container::parse(&data).unwrap();
+        eprintln!("parse {:?}", t.elapsed());
+        let t = Instant::now();
+        let stream = flopdy_codec::decode(&p.text).unwrap();
+        eprintln!("text decode {:?} ({} bytes)", t.elapsed(), stream.len());
+        let t = Instant::now();
+        let bm = flopdy_codec::bitmap::decode(&p.bits).unwrap();
+        eprintln!("bitmap decode {:?} ({} pictures)", t.elapsed(), bm.len());
+        let t = Instant::now();
+        let pngs: Vec<_> = bm.iter().map(img::png1_stored).collect();
+        eprintln!("png1_stored {:?} ({} bytes)", t.elapsed(), pngs.iter().map(Vec::len).sum::<usize>());
+        let t = Instant::now();
+        let mut gz = Vec::new();
+        let quick = zopfli::Options { iteration_count: std::num::NonZeroU64::new(1).unwrap(), ..Default::default() };
+        zopfli::compress(quick, zopfli::Format::Gzip, &stream[..], &mut gz).unwrap();
+        eprintln!("gzip {:?} ({} bytes)", t.elapsed(), gz.len());
+        let t = Instant::now();
+        convert(&data, OPEN_TEMPLATE).unwrap();
+        eprintln!("whole convert {:?}", t.elapsed());
     }
 }

@@ -217,6 +217,26 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 /// 1-bit greyscale PNG of a Bilevel_Bitmap: signature, IHDR, one IDAT (zopfli), IEND.
 /// Ink is black (0), paper is white (1).
 pub fn png1(b: &Bitmap) -> Vec<u8> {
+    png1_with(b, Some(zopfli::Options::default()))
+}
+
+/// [`png1`] with an uncompressed zlib stream, for pages nobody pays disk bytes for
+/// (`flopdy read`): zopfli costs about 25 ms even for a tiny picture, which is minutes
+/// for the 5,000 Formulas of the Maths Disk.
+pub fn png1_stored(b: &Bitmap) -> Vec<u8> {
+    png1_with(b, None)
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut s) = (1u32, 0u32);
+    for &x in data {
+        a = (a + x as u32) % 65521;
+        s = (s + a) % 65521;
+    }
+    s << 16 | a
+}
+
+fn png1_with(b: &Bitmap, options: Option<zopfli::Options>) -> Vec<u8> {
     let row = b.w.div_ceil(8);
     let mut raw = Vec::with_capacity((row + 1) * b.h);
     for y in 0..b.h {
@@ -230,8 +250,23 @@ pub fn png1(b: &Bitmap) -> Vec<u8> {
         }
     }
     let mut z = Vec::new();
-    zopfli::compress(zopfli::Options::default(), zopfli::Format::Zlib, &raw[..], &mut z)
-        .expect("writing to a Vec cannot fail");
+    match options {
+        Some(o) => zopfli::compress(o, zopfli::Format::Zlib, &raw[..], &mut z).expect("writing to a Vec cannot fail"),
+        None => {
+            z.extend_from_slice(&[0x78, 0x01]);
+            let mut blocks = raw.chunks(65535).peekable();
+            if blocks.peek().is_none() {
+                z.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
+            }
+            while let Some(c) = blocks.next() {
+                z.push(u8::from(blocks.peek().is_none()));
+                z.extend_from_slice(&(c.len() as u16).to_le_bytes());
+                z.extend_from_slice(&(!(c.len() as u16)).to_le_bytes());
+                z.extend_from_slice(c);
+            }
+            z.extend_from_slice(&adler32(&raw).to_be_bytes());
+        }
+    }
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&(b.w as u32).to_be_bytes());
     ihdr.extend_from_slice(&(b.h as u32).to_be_bytes());
@@ -410,6 +445,7 @@ mod tests {
                     prop_assert!(bm.px.iter().all(|&p| p == 0));
                 }
             }
+            prop_assert_eq!(decode_png1(&png1_stored(&bm)).2, bm.px.clone());
             let (pw, ph, ppx) = decode_png1(&png1(&bm));
             prop_assert_eq!((pw as usize, ph as usize), (bm.w, bm.h));
             prop_assert_eq!(ppx, bm.px);

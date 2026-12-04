@@ -108,7 +108,7 @@ arithmetic-coded pixels          all pictures one after another, row by row
 
 Model: each pixel is predicted from the pixels above and to the left. Two contexts: a *near* template of about 16 pixels (2 rows above, same row to the left) as a direct 16-bit index, and a *wide* template of about 30 pixels hashed to 2^20 slots of 16-bit probabilities. The two predictions and a bias go to a small logistic mixer whose weight set is picked by 8 bits of the near template. All math is integer. The coder is the binary arithmetic coder of the Codec. The tables are never reset between pictures: that is the point of ONE stream. The picture edge counts as paper.
 
-`decode` first checks `n <= data.len() / 2`, each `w, h` within 1..=4096 and the running pixel total at most 2^24, and only then allocates. It returns `CodecError` (no panic, no big allocation from a lie).
+`decode` first checks `n <= data.len() / 2`, each `w, h` within 1..=4096 and the running pixel total at most 2^28, and only then allocates. It returns `CodecError` (no panic, no big allocation from a lie).
 
 BMP output (`to_bmp`): `BM` header, 40-byte BITMAPINFOHEADER (1 plane, 1 bit, no compression, positive height = bottom-up rows), a two-colour palette (white, black), rows padded to 4 bytes, 1 = ink. `decode_to_bmp_table` returns `u32 LE n`, `n+1` `u32 LE` offsets (from the start of the buffer, the last one is the end), then the BMP files. The page cuts the table with `subarray`.
 
@@ -585,3 +585,7 @@ Result: Science 0.708, Maths 0.640 (gzip is zopfli, default 15 iterations). Reje
 - `SectionStat.text_bytes` is 0 for single-file Pipelines (one stream for all Sections); `Pack` carries the totals (`text_bytes`, `figures_bytes`, `formulas_bytes`), the Escape_Key, the escape overhead, `formulas_text`, `distinct_latex`, and for `2b`/`2c` the Codec and zopfli sizes of the final Text_Stream.
 - Pipeline properties 10 to 12 and 14 use 24 cases each. The `baseline` hash test (`pack_baseline_output_is_unchanged`) has the value that the code before this task produced (checked in a worktree of the previous commit).
 - Bench: `bench.rs` was changed only as far as needed to compile (an `Assets` value and `Granularity::Fine` for the new names); the V2 table is task 11.
+
+#### Found in task 13: the pixel limit of the Bitmap_Stream
+
+The first draft limited the total of a Bitmap_Stream to 2^24 pixels (requirement 11.5). The real Maths Disk carries 5,316 unread Formulas of 75,139,156 pixels in total (10% Reserve), so the Decoder_Wasm answered "decoder error 5" when headless Chrome opened a real `2b` page (found by opening the extracted `OPEN.HTM`; the unit tests used small lists and the Packer only encodes). The limit is now 2^28 (the work a damaged header can ask for); a single picture is still at most 4096 x 4096 and only one picture is allocated at a time. Requirement 11.5, this design and the test were changed, `reader/reader.wasm` was rebuilt, and the `2b` images were made again.

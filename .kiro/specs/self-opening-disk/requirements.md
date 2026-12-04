@@ -223,7 +223,7 @@ Terms below are specific to this spec.
 2. THE Bilevel_Bitmap SHALL keep the full height of the source picture, so that the Formula sits on the text line, and SHALL drop every empty column at the left and the right. IF the picture has no ink, THEN THE Bilevel_Bitmap SHALL be one column wide and the full height.
 3. THE Codec crate SHALL provide a pixel-context model that codes all Bilevel_Bitmaps of a Pack in ONE Bitmap_Stream, so that a shape learned in one Formula makes the next one cheaper.
 4. FOR ALL lists of Bilevel_Bitmaps (including the empty list), decoding the Bitmap_Stream SHALL return the same sizes and pixels (round-trip property).
-5. IF the Bitmap_Stream is truncated or not produced by the encoder, or declares a picture larger than 4,096 by 4,096 pixels or more than 2^24 pixels in total, THEN THE decoder SHALL return an error and SHALL NOT panic or allocate the declared size.
+5. IF the Bitmap_Stream is truncated or not produced by the encoder, or declares a picture larger than 4,096 by 4,096 pixels or more than 2^28 pixels in total, THEN THE decoder SHALL return an error and SHALL NOT panic or allocate the declared size.
 6. THE Image_Encoder SHALL write the 1-bit PNG of `2a` from the same Bilevel_Bitmap (grey 1-bit, one IDAT with zopfli, no other chunk), and decoding that PNG SHALL give back the same pixels.
 7. THE Bitmap_Stream SHALL be decoded by the native Codec for `2c` and by the Decoder_Wasm for `2b`, and both SHALL return identical pictures.
 8. THE measured cost of an unread Formula in the Bitmap_Stream SHALL be recorded in `docs/BENCHMARKS.md` next to the cost of the 1-bit PNG and of the Iteration 1 greyscale PNG. The prototype reference is about 62, 466 and 930 bytes.

@@ -14,8 +14,9 @@
 use crate::{get_varint, hash, put_varint, squash, stretch_table, CodecError, Decoder, Encoder};
 
 pub const MAX_SIDE: usize = 4096;
-/// Largest total pixel count `decode` accepts (2^24).
-pub const MAX_PIXELS: usize = 1 << 24;
+/// Largest total pixel count `decode` accepts (2^28). The real Maths Disk holds about
+/// 75 million pixels of unread Formulas; the limit only bounds the work a damaged header can ask for.
+pub const MAX_PIXELS: usize = 1 << 28;
 
 /// A pure black-and-white picture: `px` holds `w * h` bytes, 1 = ink, 0 = paper.
 #[derive(Debug, Clone, PartialEq, Eq)]

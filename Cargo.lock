@@ -474,6 +474,7 @@ dependencies = [
  "flopdy-codec",
  "image",
  "imgref",
+ "png",
  "proptest",
  "ravif",
  "rayon",

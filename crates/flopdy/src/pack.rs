@@ -295,6 +295,11 @@ mod tests {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(Fake::make(p, b"\x89PNG\r\n\x1a\n"))
         }
+        fn bitmap(&self, p: &Path) -> Result<flopdy_codec::bitmap::Bitmap, ImgError> {
+            let s: usize = p.to_string_lossy().bytes().map(|b| b as usize).sum();
+            let (w, h) = (3 + s % 5, 4);
+            Ok(flopdy_codec::bitmap::Bitmap { w, h, px: (0..w * h).map(|i| ((i + s) % 3 == 0) as u8).collect() })
+        }
     }
 
     fn pic(i: u8, kind: PictureKind, block: bool) -> PictureRef {

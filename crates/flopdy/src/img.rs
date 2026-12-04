@@ -7,6 +7,7 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use flopdy_codec::bitmap::Bitmap;
 use image::{DynamicImage, ImageEncoder, RgbImage};
 use sha2::{Digest, Sha256};
 
@@ -14,6 +15,8 @@ pub const MAX_SIDE: u32 = 320;
 pub const AVIF_QUALITY: f32 = 35.0;
 pub const AVIF_SPEED: u8 = 4;
 pub const FIGURE_SETTINGS: &str = "fig-q35-s4-320";
+/// A pixel with grey below this is ink in a Bilevel_Bitmap.
+pub const INK_BELOW: u8 = 140;
 pub const FORMULA_SETTINGS: &str = "formula-l8-png-best";
 
 #[derive(Debug, thiserror::Error)]
@@ -162,10 +165,90 @@ pub fn encode_formula(src: &Path, cache: &Cache) -> Result<Vec<u8>, ImgError> {
     })
 }
 
+/// Bilevel_Bitmap of a decoded picture: flatten on white, grey, ink when grey < 140,
+/// full height, empty columns at the left and the right dropped (a picture with no
+/// ink is one paper column wide).
+pub fn bilevel_image(img: &DynamicImage) -> Bitmap {
+    let grey = DynamicImage::ImageRgb8(flatten(img)).to_luma8();
+    let (w, h) = (grey.width() as usize, grey.height() as usize);
+    let ink = |x: usize, y: usize| u8::from(grey.get_pixel(x as u32, y as u32)[0] < INK_BELOW);
+    let has_ink = |x: usize| (0..h).any(|y| ink(x, y) == 1);
+    let first = (0..w).find(|&x| has_ink(x));
+    let (lo, hi) = match first {
+        Some(f) => (f, (0..w).rev().find(|&x| has_ink(x)).unwrap_or(f)),
+        None => (0, 0),
+    };
+    let bw = hi - lo + 1;
+    let mut px = Vec::with_capacity(bw * h);
+    for y in 0..h {
+        for x in lo..=hi {
+            px.push(if first.is_some() { ink(x, y) } else { 0 });
+        }
+    }
+    Bitmap { w: bw, h, px }
+}
+
+/// Reads a Formula picture and makes its Bilevel_Bitmap.
+pub fn bilevel(src: &Path) -> Result<Bitmap, ImgError> {
+    let bytes = read(src)?;
+    Ok(bilevel_image(&decode(src, &bytes)?))
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let crc = crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// 1-bit greyscale PNG of a Bilevel_Bitmap: signature, IHDR, one IDAT (zopfli), IEND.
+/// Ink is black (0), paper is white (1).
+pub fn png1(b: &Bitmap) -> Vec<u8> {
+    let row = b.w.div_ceil(8);
+    let mut raw = Vec::with_capacity((row + 1) * b.h);
+    for y in 0..b.h {
+        raw.push(0); // filter: none
+        let start = raw.len();
+        raw.resize(start + row, 0xFF);
+        for x in 0..b.w {
+            if b.px[y * b.w + x] != 0 {
+                raw[start + x / 8] &= !(0x80 >> (x % 8));
+            }
+        }
+    }
+    let mut z = Vec::new();
+    zopfli::compress(zopfli::Options::default(), zopfli::Format::Zlib, &raw[..], &mut z)
+        .expect("writing to a Vec cannot fail");
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(b.w as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(b.h as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[1, 0, 0, 0, 0]); // depth 1, grey, deflate, adaptive filter, no interlace
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 /// Source of encoded pictures. The Packer takes this, so tests can swap it.
 pub trait PictureSource: Sync {
     fn figure(&self, path: &Path) -> Result<Vec<u8>, ImgError>;
     fn formula(&self, path: &Path) -> Result<Vec<u8>, ImgError>;
+    /// Bilevel_Bitmap of a Formula picture (not cached: it is cheap).
+    fn bitmap(&self, path: &Path) -> Result<Bitmap, ImgError>;
 }
 
 /// The real encoder with its cache.
@@ -179,6 +262,9 @@ impl PictureSource for FileEncoder {
     }
     fn formula(&self, path: &Path) -> Result<Vec<u8>, ImgError> {
         encode_formula(path, &self.cache)
+    }
+    fn bitmap(&self, path: &Path) -> Result<Bitmap, ImgError> {
+        bilevel(path)
     }
 }
 
@@ -267,5 +353,101 @@ mod tests {
             assert!(matches!(e, ImgError::Decode { .. }));
             assert!(e.to_string().contains("broken.png"));
         }
+    }
+
+    fn decode_png1(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        let mut dec = png::Decoder::new(Cursor::new(png));
+        dec.set_transformations(png::Transformations::IDENTITY);
+        let mut r = dec.read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        let f = r.next_frame(&mut buf).unwrap();
+        let info = r.info();
+        assert_eq!((info.color_type, info.bit_depth), (png::ColorType::Grayscale, png::BitDepth::One));
+        let (w, h) = (f.width, f.height);
+        let row = (w as usize).div_ceil(8);
+        let mut px = Vec::new();
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                px.push(1 - ((buf[y * row + x / 8] >> (7 - x % 8)) & 1));
+            }
+        }
+        (w, h, px)
+    }
+
+    proptest! {
+        // Feature: self-opening-disk, Property 8: Bilevel conversion
+        #[test]
+        fn img_bilevel_follows_the_rule(
+            (w, h, cells) in (1usize..=40, 1usize..=40).prop_flat_map(|(w, h)| {
+                (Just(w), Just(h), prop::collection::vec((any::<u8>(), prop_oneof![Just(255u8), any::<u8>()]), w * h))
+            })
+        ) {
+            let img = image::RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+                let (g, a) = cells[y as usize * w + x as usize];
+                image::Rgba([g, g, g, a])
+            });
+            let bm = bilevel_image(&DynamicImage::ImageRgba8(img));
+            // reference: flatten on white, ink when grey < 140
+            let ink = |x: usize, y: usize| {
+                let (g, a) = cells[y * w + x];
+                let (g, a) = (g as u32, a as u32);
+                u8::from(((g * a + 255 * (255 - a) + 127) / 255) < INK_BELOW as u32)
+            };
+            let cols: Vec<usize> = (0..w).filter(|&x| (0..h).any(|y| ink(x, y) == 1)).collect();
+            prop_assert_eq!(bm.h, h);
+            prop_assert_eq!(bm.px.len(), bm.w * bm.h);
+            match (cols.first(), cols.last()) {
+                (Some(&lo), Some(&hi)) => {
+                    prop_assert_eq!(bm.w, hi - lo + 1);
+                    for y in 0..h {
+                        for x in 0..bm.w {
+                            prop_assert_eq!(bm.px[y * bm.w + x], ink(lo + x, y));
+                        }
+                    }
+                }
+                _ => {
+                    prop_assert_eq!(bm.w, 1);
+                    prop_assert!(bm.px.iter().all(|&p| p == 0));
+                }
+            }
+            let (pw, ph, ppx) = decode_png1(&png1(&bm));
+            prop_assert_eq!((pw as usize, ph as usize), (bm.w, bm.h));
+            prop_assert_eq!(ppx, bm.px);
+        }
+    }
+
+    #[test]
+    fn img_png1_chunk_layout() {
+        let bm = Bitmap { w: 10, h: 3, px: (0..30).map(|i| (i % 3 == 0) as u8).collect() };
+        let p = png1(&bm);
+        assert_eq!(&p[..8], b"\x89PNG\r\n\x1a\n");
+        let mut kinds = Vec::new();
+        let mut i = 8;
+        while i < p.len() {
+            let len = u32::from_be_bytes(p[i..i + 4].try_into().unwrap()) as usize;
+            kinds.push(String::from_utf8(p[i + 4..i + 8].to_vec()).unwrap());
+            let crc = u32::from_be_bytes(p[i + 8 + len..i + 12 + len].try_into().unwrap());
+            assert_eq!(crc, crc32(&p[i + 4..i + 8 + len]));
+            if kinds.last().unwrap() == "IHDR" {
+                assert_eq!(&p[i + 8..i + 8 + len], &[0, 0, 0, 10, 0, 0, 0, 3, 1, 0, 0, 0, 0]);
+            }
+            i += 12 + len;
+        }
+        assert_eq!(kinds, ["IHDR", "IDAT", "IEND"]);
+        assert_eq!(decode_png1(&p).2, bm.px);
+    }
+
+    #[test]
+    fn img_bilevel_of_a_drawn_picture_and_a_blank_one() {
+        let mut img = image::GrayImage::from_pixel(9, 4, image::Luma([255]));
+        img.put_pixel(2, 1, image::Luma([0]));
+        img.put_pixel(5, 3, image::Luma([139]));
+        img.put_pixel(6, 0, image::Luma([140])); // not ink
+        let bm = bilevel_image(&DynamicImage::ImageLuma8(img));
+        assert_eq!((bm.w, bm.h), (4, 4));
+        assert_eq!(bm.px.iter().map(|&p| p as usize).sum::<usize>(), 2);
+        assert_eq!((bm.px[1 * 4 + 0], bm.px[3 * 4 + 3]), (1, 1));
+        let blank = bilevel_image(&DynamicImage::ImageLuma8(image::GrayImage::from_pixel(7, 5, image::Luma([255]))));
+        assert_eq!((blank.w, blank.h), (1, 5));
     }
 }

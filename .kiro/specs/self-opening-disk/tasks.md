@@ -69,7 +69,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 7.2, 7.3, 7.5, 7.6_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy-codec && RAYON_NUM_THREADS=2 TMPDIR=$PWD/target/tmp cargo test -p flopdy --release codec_vs_gzip -- --ignored && sh scripts/baseline-guard.sh`
 
-- [ ] 6. Bilevel bitmaps and 1-bit PNG
+- [x] 6. Bilevel bitmaps and 1-bit PNG
   - [ ] 6.1 Tests first: Property 8 (random grey and alpha images, trim, full height, threshold 140, `png1` decodes with the `png` dev-dependency to the same pixels), blank picture gives one column, `png1` chunk layout (IHDR colour type 0, depth 1, one IDAT, IEND). Function names start with `img_`.
     - `// Feature: self-opening-disk, Property 8: Bilevel conversion`
     - _Requirements: 11.1, 11.2, 11.6_

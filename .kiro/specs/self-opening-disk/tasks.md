@@ -103,7 +103,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 1.1 to 1.5, 3.1 to 3.9, 12.1 to 12.8_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy pack_ && sh scripts/baseline-guard.sh`
 
-- [ ] 10. `flopdy read`
+- [x] 10. `flopdy read`
   - [ ] 10.1 Tests first: `read` of a `2c` file from a small Pack gives a page whose decoded Text_Stream equals the Packer's (Property 12); usage exit 2; a missing file, a bad Container, a wrong magic byte and a damaged Codec stream exit 1 and name the file; the page has no `WebAssembly`; default output path is in the temp dir. Names start with `read_`.
     - _Requirements: 9.2 to 9.7_
   - [ ] 10.2 Implement `crates/flopdy/src/read.rs` and the `read` branch in `main.rs`.

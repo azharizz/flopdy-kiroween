@@ -822,27 +822,8 @@ mod tests {
             .prop_map(|v| v.into_iter().enumerate().map(|(i, (t, p))| marked(i, &t, p)).collect())
     }
 
-    /// The reference reader of a page: the payload string of the template, unescaped, mapped back, XORed.
-    fn read_page(page: &[u8]) -> Vec<u8> {
-        let find = |from: usize, pat: &[u8]| from + page[from..].windows(pat.len()).position(|w| w == pat).unwrap();
-        let k0 = find(0, b"const K=") + 8;
-        let k1 = k0 + page[k0..].iter().position(|b| !b.is_ascii_digit()).unwrap();
-        let key: u8 = std::str::from_utf8(&page[k0..k1]).unwrap().parse().unwrap();
-        let start = find(k1, b"P=`") + 3;
-        let mut i = start;
-        loop {
-            match page[i] {
-                b'\\' => i += 2,
-                b'`' => break,
-                _ => i += 1,
-            }
-        }
-        let cps = page::unescape(&page[start..i]).unwrap();
-        page::chars_to_bytes(&cps).unwrap().iter().map(|b| b ^ key).collect()
-    }
-
     fn container_of(kind: Kind, file: &[u8]) -> Parts {
-        container::parse(&if kind == Kind::C { file.to_vec() } else { read_page(file) }).unwrap()
+        container::parse(&if kind == Kind::C { file.to_vec() } else { page::read_payload(file) }).unwrap()
     }
 
     /// Properties 12 and requirements 3.7, 3.8, 4.7: the carried words and pictures are the ingested ones.

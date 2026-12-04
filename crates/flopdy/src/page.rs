@@ -198,6 +198,26 @@ fn assemble(template: &str, payload: &[u8], carried: bool, key: u8) -> Result<(V
 }
 
 #[cfg(test)]
+/// The reference reader of a page (tests only): the payload string of the template, unescaped, mapped back, XORed.
+pub(crate) fn read_payload(page: &[u8]) -> Vec<u8> {
+    let find = |from: usize, pat: &[u8]| from + page[from..].windows(pat.len()).position(|w| w == pat).unwrap();
+    let k0 = find(0, b"const K=") + 8;
+    let k1 = k0 + page[k0..].iter().position(|b| !b.is_ascii_digit()).unwrap();
+    let key: u8 = std::str::from_utf8(&page[k0..k1]).unwrap().parse().unwrap();
+    let start = find(k1, b"P=`") + 3;
+    let mut i = start;
+    loop {
+        match page[i] {
+            b'\\' => i += 2,
+            b'`' => break,
+            _ => i += 1,
+        }
+    }
+    let cps = unescape(&page[start..i]).unwrap();
+    chars_to_bytes(&cps).unwrap().iter().map(|b| b ^ key).collect()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;

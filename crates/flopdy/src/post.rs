@@ -490,4 +490,37 @@ mod tests {
         r.write_to(&folder).unwrap();
         assert!(folder.join("OPEN.HTM").is_file() && !folder.join("REQUEST.TXT").exists());
     }
+
+    /// The page's own request builder (Node) and the Rust parser agree.
+    fn page_request(man: &Path, ticked: &str, mode: &str) -> String {
+        let out = std::process::Command::new("node")
+            .args([concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ask_check.js"), man.to_str().unwrap(), ticked, mode])
+            .output();
+        match out {
+            Ok(o) => {
+                assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+                String::from_utf8(o.stdout).unwrap()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::env::var("FLOPDY_SKIP_NODE").is_ok() => String::new(),
+            Err(e) => panic!("node: {e}"),
+        }
+    }
+
+    #[test]
+    fn ask_page_builds_a_request_the_gateway_reads() {
+        let lib = library(12); // chapters 1-4, 5-8, 9-12
+        let d = tempfile::tempdir().unwrap();
+        let man = d.path().join("manifest.json");
+        std::fs::write(&man, manifest_json(&lib, &Ranges::parse("2,3"), &Ranges::parse("3"))).unwrap();
+        let text = page_request(&man, "0,2", "formulas");
+        if text.is_empty() && std::env::var("FLOPDY_SKIP_NODE").is_ok() {
+            return;
+        }
+        let q = Request::parse(&text);
+        assert_eq!(q.pick.to_text(), "1,4,9-12", "the Sections of the ticked chapters the school lacks");
+        assert_eq!(q.have.to_text(), "2-3");
+        assert_eq!(q.mode, Mode::Formulas);
+        assert_eq!(page_request(&man, "-", "full"), "", "nothing ticked: no request is made");
+        assert_eq!(Request::parse(&page_request(&man, "1", "text")).mode, Mode::Text);
+    }
 }

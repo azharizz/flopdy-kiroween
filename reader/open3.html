@@ -14,6 +14,11 @@ img.f{display:block;margin:.6em auto}
 img.m{vertical-align:middle}
 img.M{display:block;margin:.6em 0}
 div.x{margin:.6em 0}
+.ask{font-weight:bold;background:#ffe9c7;margin-bottom:.4em}
+main label{display:block;margin:.15em 0}
+main label.on{color:#666}
+main h3{font-family:system-ui,sans-serif;margin:1em 0 .2em}
+main select,main button{font:inherit;margin:.3em .5em .3em 0}
 .err{color:#900;border:1px solid #900;padding:.5em;max-width:42em}
 .miss{display:inline-block;border:1px dashed #900;color:#900;padding:0 .3em;font-size:.85em}
 </style>
@@ -202,6 +207,50 @@ else if(c.mode)(W[u]=W[u]||[]).push(im);
 else{p.appendChild(miss("[picture "+x.k+x.n+" missing]"));continue}
 p.appendChild(im)}
 el.appendChild(p)}}
+
+function nums(s){const o=new Set();for(const t of s.split(",")){const m=/^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(t);if(!m)continue;let a=+m[1],b=m[2]===undefined?a:+m[2];if(a>b)[a,b]=[b,a];for(let n=Math.max(a,1);n<=b&&n<=1e6;n++)o.add(n)}return o}
+function ranges(set){const a=[...set].sort((x,y)=>x-y),o=[];for(let i=0;i<a.length;){let j=i;while(j+1<a.length&&a[j+1]===a[j]+1)j++;o.push(j>i?a[i]+"-"+a[j]:""+a[i]);i=j+1}return o.join(",")}
+function chapters(man){return man.books.flatMap(b=>b.chapters)}
+function request(man,ticked,mode){
+const have=new Set([...nums(man.have),...nums(man.brought)]),pick=new Set(),all=chapters(man);
+for(const i of ticked)for(let n=all[i].from;n<=all[i].to;n++)if(!have.has(n))pick.add(n);
+return pick.size?"pick: "+ranges(pick)+"\nmode: "+mode+"\nhave: "+ranges(have)+"\n":""}
+async function save(text,say){
+if(window.showSaveFilePicker){try{const h=await window.showSaveFilePicker({suggestedName:"REQUEST.TXT",types:[{description:"Request",accept:{"text/plain":[".TXT"]}}]}),w=await h.createWritable();await w.write(text);await w.close();say("Saved. Put REQUEST.TXT on the floppy and take it to town.");return}catch(e){if(e&&e.name==="AbortError"){say("Not saved.");return}}}
+const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));a.download="REQUEST.TXT";document.body.appendChild(a);a.click();a.remove();
+say("REQUEST.TXT is in your downloads. Copy it onto the floppy and take it to town.")}
+function ask(el,man){
+const mk=(t,x,c)=>{const e=document.createElement(t);if(x)e.textContent=x;if(c)e.className=c;return e},
+have=new Set([...nums(man.have),...nums(man.brought)]),boxes=[];
+el.textContent="";
+el.appendChild(mk("h2","Ask the town"));
+el.appendChild(mk("p","Tick the chapters the class needs. Save REQUEST.TXT, copy it onto this floppy and take the floppy to town. The town sends the textbook's own Sections, nothing is guessed."));
+for(const b of man.books){
+el.appendChild(mk("h3",b.name));
+for(const c of b.chapters){
+const l=mk("label"),x=document.createElement("input");
+x.type="checkbox";boxes.push(x);
+let n=0;for(let k=c.from;k<=c.to;k++)if(have.has(k))n++;
+const t=c.to-c.from+1;
+x.disabled=n===t;
+l.appendChild(x);
+l.appendChild(document.createTextNode(" "+c.title+(n===t?" (on this disk)":n?" ("+n+" of "+t+" Sections on this disk)":" ("+t+" Sections)")));
+if(n===t)l.className="on";
+el.appendChild(l)}}
+const mode=mk("select");
+for(const [v,t] of [["full","Everything: text, Figures, Formulas"],["formulas","Text and Formulas, no Figures"],["text","Text only"]]){const o=mk("option",t);o.value=v;mode.appendChild(o)}
+const st=mk("p","");st.setAttribute("role","status");
+const go=f=>{const text=request(man,boxes.map((x,i)=>x.checked?i:-1).filter(i=>i>=0),mode.value);if(!text){st.textContent="Nothing is ticked. Tick at least one chapter first; nothing was saved.";return}f(text)};
+el.appendChild(mk("h3","Mode"));
+el.appendChild(mode);
+const sv=mk("button","Save REQUEST.TXT");
+sv.onclick=()=>go(t=>save(t,x=>st.textContent=x));
+el.appendChild(sv);
+if(/^https?:$/.test(location.protocol)){
+const sn=mk("button","Send now (online demo)");
+sn.onclick=()=>go(async t=>{st.textContent="Sending to the town, this takes a moment...";try{const r=await fetch("/answer",{method:"POST",body:t}),j=await r.json();if(!r.ok)throw new Error(j.error||r.status);location.href=j.open}catch(e){st.textContent="The town could not answer: "+e.message}});
+el.appendChild(sn)}
+el.appendChild(st)}
 function bytes(h,d){const o=new Uint8Array(h.length+d.length);o.set(h);o.set(d,h.length);return o}
 function splitHeaders(s){
 const o=[];
@@ -237,12 +286,13 @@ do{const b=ch.s.next();if(!b){ch.done=1;ch.s=null;gone(ch.has);break}ch.each(b,c
 }catch(e){ch.done=1;ch.s=null;gone(ch.has)}
 if(!ch.done)more=1}
 if(more)setTimeout(tick,0)}}
-if(typeof module!=="undefined")module.exports={openPayload,parseContainer,decodeText,sections,mathml,refs,splitHeaders,background,P,K,carried:typeof carried=="undefined"?null:carried};
+if(typeof module!=="undefined")module.exports={nums,ranges,request,openPayload,parseContainer,decodeText,sections,mathml,refs,splitHeaders,background,P,K,carried:typeof carried=="undefined"?null:carried};
 else(async()=>{
 const n=document.getElementById("n"),m=document.getElementById("m"),U={},W={};
 try{
-const c=parseContainer(openPayload(P,K)),S=sections(await decodeText(c)),ok=mathOk();
+const c=parseContainer(openPayload(P,K)),S=sections(await decodeText(c)),ok=mathOk(),mi=S.findIndex(x=>x.title==="@manifest"),man=mi<0?null:JSON.parse(S.splice(mi,1)[0].body);
 n.textContent="";
+if(man){const a=document.createElement("button");a.className="ask";a.textContent="Ask the town";a.onclick=()=>{for(const o of n.children)o.removeAttribute("aria-current");a.setAttribute("aria-current","true");ask(m,man);m.scrollTop=0};n.appendChild(a)}
 S.forEach(sec=>{
 const b=document.createElement("button");
 b.textContent=sec.title;
@@ -252,7 +302,7 @@ b.setAttribute("aria-current","true");
 try{show(m,sec,c,U,W,ok)}catch(e){m.textContent="";const d=document.createElement("div");d.className="err";d.textContent='"'+sec.title+'" could not be shown: '+e.message;m.appendChild(d)}
 m.scrollTop=0};
 n.appendChild(b)});
-if(n.firstChild)n.firstChild.click();
+const f1=n.children[man?1:0];if(f1)f1.click();
 if(c.mode)setTimeout(()=>background(c,U,W),0)
 }catch(e){n.textContent="";const d=document.createElement("div");d.className="err";d.textContent="This disk could not be opened: "+e.message+". It needs Chrome or Edge 109, or Firefox 113, or newer.";n.appendChild(d)}
 })();

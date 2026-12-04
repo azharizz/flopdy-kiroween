@@ -82,6 +82,8 @@ pub struct Section {
     pub id: usize,
     pub book: String,
     pub title: String,
+    /// True when the title is the file stem because the Section has no heading.
+    pub stem_title: bool,
     pub text: String,
     pub words: usize,
     /// One entry per U+FFFC marker in `text`, in order.
@@ -239,15 +241,14 @@ impl Walk<'_> {
             .split_whitespace()
             .filter(|t| t.chars().any(|c| c != MARKER))
             .count();
-        let title = self
-            .title
-            .take()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| self.file_stem.clone());
+        let heading = self.title.take().filter(|t| !t.is_empty());
+        let stem_title = heading.is_none();
+        let title = heading.unwrap_or_else(|| self.file_stem.clone());
         self.sections.push(Section {
             id: 0,
             book: self.book.name.to_string(),
             title,
+            stem_title,
             text,
             words,
             pictures: std::mem::take(&mut self.pictures),

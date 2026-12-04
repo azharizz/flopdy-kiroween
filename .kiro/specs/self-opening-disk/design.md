@@ -576,3 +576,12 @@ Result: Science 0.708, Maths 0.640 (gzip is zopfli, default 15 iterations). Reje
 - MathML support is tested at run time (an `<mspace>` of 23 px must measure 20 px or more); the page falls back to the raw LaTeX in `<code>` when it does not, or when `mathml` throws.
 - The `open_check.js` template mode checks the Rust `byte_to_char` table against `TextDecoder("windows-1252")`, the Math_Renderer verdicts on `latex_cases.tsv` and all 250 cache lines (well-formed output), and Text_Stream splitting. Page mode is run on a built `2a` page (task 7) and on every `OPEN.HTM` of the bench images (task 11.3).
 - `mathcheck` is a `flopdy` example (task 7.3). A headless Chrome screenshot of its page for the first 42 readings looks right (fractions, roots, overlines, dots, sets); the by-eye check of all 250 stays PENDING HUMAN.
+
+#### Implementation notes: task 9 (Packer)
+
+- `Section` got `stem_title: bool` (set by the Ingester when the title is the file stem). The Packer writes such titles as `<book> · <stem>` into the Text_Stream (ruling 6).
+- `prefix_search` is a separate pure function (binary search, then walk up while the next prefix fits); it is tested with a noisy size function. `fits(k)` builds the file of the first k Sections and is memoised in a `HashMap`; pictures are encoded once per key (`Memo`), in parallel with rayon, and in first-use order so the output does not depend on thread timing. `Assets.formulas` is only looked up.
+- The Decoder_Wasm is deflated once per run (zopfli, raw deflate), not per probe.
+- `SectionStat.text_bytes` is 0 for single-file Pipelines (one stream for all Sections); `Pack` carries the totals (`text_bytes`, `figures_bytes`, `formulas_bytes`), the Escape_Key, the escape overhead, `formulas_text`, `distinct_latex`, and for `2b`/`2c` the Codec and zopfli sizes of the final Text_Stream.
+- Pipeline properties 10 to 12 and 14 use 24 cases each. The `baseline` hash test (`pack_baseline_output_is_unchanged`) has the value that the code before this task produced (checked in a worktree of the previous commit).
+- Bench: `bench.rs` was changed only as far as needed to compile (an `Assets` value and `Granularity::Fine` for the new names); the V2 table is task 11.

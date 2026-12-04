@@ -162,6 +162,16 @@ pub fn build_page(template: &str, payload: &[u8], carried: bool) -> Result<Vec<u
 }
 
 pub fn build_page_with_key(template: &str, payload: &[u8], carried: bool, key: u8) -> Result<Vec<u8>, PageError> {
+    assemble(template, payload, carried, key).map(|(page, _)| page)
+}
+
+/// Like [`build_page`], also returns the Escape_Key and the escape overhead in bytes.
+pub fn build_page_stats(template: &str, payload: &[u8], carried: bool) -> Result<(Vec<u8>, u8, usize), PageError> {
+    let key = escape_key(payload);
+    assemble(template, payload, carried, key).map(|(page, overhead)| (page, key, overhead))
+}
+
+fn assemble(template: &str, payload: &[u8], carried: bool, key: u8) -> Result<(Vec<u8>, usize), PageError> {
     if !template.is_ascii() {
         return Err(PageError::NonAscii);
     }
@@ -179,10 +189,12 @@ pub fn build_page_with_key(template: &str, payload: &[u8], carried: bool, key: u
     let t = t.replace("@KEY@", &key.to_string());
     let (head, tail) = t.split_once("@PAYLOAD@").expect("checked above");
     let coded: Vec<u8> = payload.iter().map(|b| b ^ key).collect();
+    let escaped = escape(&coded);
+    let overhead = escaped.len() - coded.len();
     let mut out = head.as_bytes().to_vec();
-    out.extend(escape(&coded));
+    out.extend(escaped);
     out.extend_from_slice(tail.as_bytes());
-    Ok(out)
+    Ok((out, overhead))
 }
 
 #[cfg(test)]

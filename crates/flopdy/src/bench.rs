@@ -7,11 +7,14 @@ use std::path::Path;
 
 use crate::fat;
 use crate::img::{Cache, FileEncoder};
-use crate::ingest::{benchmark_books, ingest, DiskKind};
-use crate::pack::{self, Budget, Pack, BUDGET_R00, BUDGET_R10, PIPELINES};
+use crate::ingest::{benchmark_books, ingest_with, DiskKind, Granularity};
+use crate::pack::{self, Assets, Budget, Pack, BUDGET_R00, BUDGET_R10, PIPELINES};
 
 pub const USAGE: &str = "usage: flopdy bench <extracted-dir> <out-dir> [pipeline]";
 const TEMPLATE: &str = include_str!("../../../reader/builtin.html");
+const OPEN_TEMPLATE: &str = include_str!("../../../reader/open.html");
+const READER_WASM: &[u8] = include_bytes!("../../../reader/reader.wasm");
+const FORMULA_CACHE: &str = include_str!("../../../formulas/gr10-maths.tsv");
 
 pub const COLUMNS: [&str; 11] = [
     "Disk", "Reserve", "Sections", "Words", "Figures", "Formulas", "Reader KB", "Text KB", "Figures KB",
@@ -105,13 +108,16 @@ fn run_disk(
     kind: DiskKind,
     name: &'static str,
     enc: &FileEncoder,
+    assets: &Assets,
 ) -> Result<Vec<BenchRow>, String> {
-    let sections = ingest(extracted, &benchmark_books(kind)).map_err(|e| e.to_string())?;
+    // the baseline keeps one Section per chapter; the new Pipelines use the Fine_Split
+    let g = if pipeline == "baseline" { Granularity::Chapter } else { Granularity::Fine };
+    let sections = ingest_with(extracted, &benchmark_books(kind), g).map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
     for (tag, reserve, budget) in
         [("r10", "10% Reserve held back", BUDGET_R10), ("r00", "0% (whole disk)", BUDGET_R00)]
     {
-        let p = pack::run(pipeline, &sections, enc, TEMPLATE, Budget { clusters: budget })
+        let p = pack::run(pipeline, &sections, enc, assets, Budget { clusters: budget })
             .map_err(|e| e.to_string())?;
         let (img, _) = fat::write_image(&p.files).map_err(|e| e.to_string())?;
         let file = out.join(format!("{name}-{tag}.img"));
@@ -144,9 +150,22 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     }
     let cache = extracted.parent().map(|p| p.join("cache")).unwrap_or_else(|| "cache".into());
     let enc = FileEncoder { cache: Cache::new(cache) };
+    // The Formula cache is read only by the new Pipelines (the baseline never looks at it).
+    let formulas: std::collections::HashMap<String, String> = if pipeline == "baseline" {
+        Default::default()
+    } else {
+        match crate::formula_cache::parse(FORMULA_CACHE) {
+            Ok(c) => c.entries.into_iter().collect(),
+            Err(e) => {
+                let _ = writeln!(err, "error: formulas/gr10-maths.tsv: {e}");
+                return 1;
+            }
+        }
+    };
+    let assets = Assets { builtin_template: TEMPLATE, open_template: OPEN_TEMPLATE, reader_wasm: READER_WASM, formulas: &formulas };
     let mut rows = Vec::new();
     for (kind, name) in [(DiskKind::Science, "science"), (DiskKind::Maths, "maths")] {
-        match run_disk(extracted, outdir, pipeline, kind, name, &enc) {
+        match run_disk(extracted, outdir, pipeline, kind, name, &enc, &assets) {
             Ok(r) => rows.extend(r),
             Err(e) => {
                 let _ = writeln!(err, "error: {e}");

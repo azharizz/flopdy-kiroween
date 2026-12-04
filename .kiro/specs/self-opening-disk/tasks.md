@@ -95,7 +95,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p reader-wasm && sh scripts/build-reader.sh && TMPDIR=$PWD/target/tmp cargo test -p flopdy reader_wasm_in_node`
   - Record the raw size and, after task 9, the carried size (deflate-raw) for `docs/BENCHMARKS.md`.
 
-- [ ] 9. Packer: pipelines 2a, 2b, 2c
+- [x] 9. Packer: pipelines 2a, 2b, 2c
   - [ ] 9.1 Tests first (test double for `PictureSource` with `figure`, `formula` and `bitmap`; small cache map): Property 10 (Prefix_Search with a size function that is non-monotone by a few bytes; one root file; clusters equal `ceil(len/512)` and `fat::write_image`; 285 free clusters at 10%), Property 11 (determinism per Pipeline), Property 12 (reference decoder returns the Section texts byte for byte for `2a`, `2b`, `2c`; every Figure present with equal bytes and ids matching the Refs, requirements 3.7, 3.8), Property 14 (text or picture decision, distinct counting), an escape-overhead test on a real-like payload (requirement 5.9; the real Disks are checked in task 13), examples: unknown stem stays a picture, empty LaTeX stays a picture, rejected LaTeX stays a picture, a Section with a reserved byte, `2a` page has no `WebAssembly` and `2b` page has it, `2c` root is `DATA.FLP`, `NothingFits`, unknown Pipeline lists four names, baseline output unchanged (hash of a fixed fake Pack equals the value from before the change). Function names start with `pack_`. 24 cases for Properties 10 to 12.
     - `// Feature: self-opening-disk, Property 10: Prefix_Search result` (and 11, 12, 14 likewise)
     - _Requirements: 1.1 to 1.5, 3.1 to 3.9, 4.7, 5.9, 10.1 to 10.3, 10.9, 12.1 to 12.8, 6.3, 6.4_

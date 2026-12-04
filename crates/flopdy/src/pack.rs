@@ -8,14 +8,18 @@ use std::collections::HashMap;
 use base64::Engine;
 use rayon::prelude::*;
 
+use crate::container::{self, Mode, Parts, Ref, StreamError, StreamSection};
 use crate::fat::{self, DiskFiles, FatError, CLUSTER};
-use crate::img::{ImgError, PictureSource};
+use crate::img::{self, ImgError, PictureSource};
 use crate::ingest::{PictureKind, PictureRef, Section};
+use crate::latex;
+use crate::page::{self, PageError};
+use flopdy_codec::bitmap::{self, Bitmap};
 
 pub const BUDGET_R10: usize = 2562;
 pub const BUDGET_R00: usize = 2847;
 pub const PLACEHOLDER: &str = "/*FLOPDY:DATA*/null";
-pub const PIPELINES: &[&str] = &["baseline"];
+pub const PIPELINES: &[&str] = &["baseline", "2a", "2b", "2c"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
@@ -35,6 +39,8 @@ pub struct SectionStat {
     pub text_bytes: usize,
     pub figure_bytes: usize,
     pub formula_bytes: usize,
+    /// Of `formulas_new`, how many are carried as Formula_Text (Iteration 2).
+    pub formulas_text: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +52,18 @@ pub struct Pack {
     /// Size of OPEN.HTM minus the Embedded_Text.
     pub reader_bytes: usize,
     pub text_bytes: usize,
+    /// Total bytes of Figures and of Formula pictures (1-bit PNGs, or the Bitmap_Stream).
+    pub figures_bytes: usize,
+    pub formulas_bytes: usize,
+    /// Distinct Formulas carried as Formula_Text (counted by picture) and distinct LaTeX strings.
+    pub formulas_text: usize,
+    pub distinct_latex: usize,
+    /// Escape_Key and escape overhead of `OPEN.HTM` (`2a`, `2b`).
+    pub escape_key: Option<u8>,
+    pub escape_overhead: usize,
+    /// Codec and zopfli sizes of the final Text_Stream (`2b`, `2c`).
+    pub codec_bytes: Option<usize>,
+    pub zopfli_bytes: Option<usize>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +78,12 @@ pub enum PackError {
     ClusterModelMismatch { model: usize, fat: usize },
     #[error("template has no data placeholder")]
     NoPlaceholder,
+    #[error(transparent)]
+    Stream(#[from] StreamError),
+    #[error(transparent)]
+    Page(#[from] PageError),
+    #[error("not even the empty Pack fits the budget")]
+    NothingFits,
 }
 
 /// One packed Section as the reader sees it.
@@ -219,6 +243,7 @@ pub fn baseline(
             text_bytes: packed.gz.len(),
             figure_bytes: first_bytes(PictureKind::Figure),
             formula_bytes: first_bytes(PictureKind::Formula),
+            formulas_text: 0,
         });
         state = cand;
         html = cand_html;
@@ -231,10 +256,293 @@ pub fn baseline(
     Ok(Pack {
         used_clusters: fat::clusters_needed(&files),
         files,
-        sections: stats,
+        sections: stats.clone(),
         first_unfit,
         reader_bytes: html.len() - state.gz_bytes,
         text_bytes: state.gz_bytes,
+        figures_bytes: stats.iter().map(|s| s.figure_bytes).sum(),
+        formulas_bytes: stats.iter().map(|s| s.formula_bytes).sum(),
+        formulas_text: 0,
+        distinct_latex: 0,
+        escape_key: None,
+        escape_overhead: 0,
+        codec_bytes: None,
+        zopfli_bytes: None,
+    })
+}
+
+/// What the Packer reads besides the Sections.
+pub struct Assets<'a> {
+    /// `reader/builtin.html` (`baseline` only).
+    pub builtin_template: &'a str,
+    /// `reader/open.html` (`2a`, `2b`).
+    pub open_template: &'a str,
+    /// `reader/reader.wasm` (`2b`).
+    pub reader_wasm: &'a [u8],
+    /// Formula cache: picture file stem to LaTeX. Looked up only, never iterated for output.
+    pub formulas: &'a HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    A,
+    B,
+    C,
+}
+
+/// The LaTeX of a Formula picture when it is carried as text: its file stem is in
+/// the cache, the LaTeX is not empty and the Latex_Check accepts it.
+fn formula_text<'a>(assets: &Assets<'a>, p: &PictureRef) -> Option<&'a str> {
+    let stem = p.path.file_stem()?.to_str()?;
+    let t = assets.formulas.get(stem)?.as_str();
+    (!t.is_empty() && latex::check(t.as_bytes()).is_ok()).then_some(t)
+}
+
+fn zopfli_bytes(data: &[u8], format: zopfli::Format) -> Vec<u8> {
+    let mut out = Vec::new();
+    zopfli::compress(zopfli::Options::default(), format, data, &mut out).expect("writing to a Vec cannot fail");
+    out
+}
+
+/// Encoded pictures, made once per picture key for the whole Prefix_Search.
+#[derive(Default)]
+struct Memo {
+    figs: HashMap<String, Vec<u8>>,
+    bits: HashMap<String, Bitmap>,
+    pngs: HashMap<String, Vec<u8>>,
+}
+
+impl Memo {
+    fn prepare(&mut self, sections: &[Section], enc: &dyn PictureSource, assets: &Assets, kind: Kind) -> Result<(), PackError> {
+        let mut seen = std::collections::HashSet::new();
+        let (mut figs, mut pics) = (Vec::new(), Vec::new());
+        for p in sections.iter().flat_map(|s| &s.pictures) {
+            if !seen.insert(p.key.as_str()) {
+                continue;
+            }
+            match p.kind {
+                PictureKind::Figure if !self.figs.contains_key(&p.key) => figs.push(p),
+                PictureKind::Formula if formula_text(assets, p).is_none() && !self.bits.contains_key(&p.key) => pics.push(p),
+                _ => {}
+            }
+        }
+        let fig_bytes: Vec<Vec<u8>> = figs.par_iter().map(|p| enc.figure(&p.path)).collect::<Result<_, _>>()?;
+        for (p, b) in figs.iter().zip(fig_bytes) {
+            self.figs.insert(p.key.clone(), b);
+        }
+        let made: Vec<(Bitmap, Option<Vec<u8>>)> = pics
+            .par_iter()
+            .map(|p| {
+                let b = enc.bitmap(&p.path)?;
+                let png = (kind == Kind::A).then(|| img::png1(&b));
+                Ok::<_, ImgError>((b, png))
+            })
+            .collect::<Result<_, _>>()?;
+        for (p, (b, png)) in pics.iter().zip(made) {
+            if let Some(png) = png {
+                self.pngs.insert(p.key.clone(), png);
+            }
+            self.bits.insert(p.key.clone(), b);
+        }
+        Ok(())
+    }
+}
+
+struct Built {
+    file: Vec<u8>,
+    text_b: usize,
+    figures_b: usize,
+    formulas_b: usize,
+    key: Option<u8>,
+    overhead: usize,
+    stats: Vec<SectionStat>,
+    formulas_text: usize,
+    distinct_latex: usize,
+    stream: Vec<u8>,
+}
+
+fn display_title(s: &Section) -> String {
+    if s.stem_title {
+        format!("{} \u{b7} {}", s.book, s.title)
+    } else {
+        s.title.clone()
+    }
+}
+
+/// The file of the first `k` Sections (the Pipeline's one root file).
+fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &[u8]) -> Result<Built, PackError> {
+    let mut fig_ids: HashMap<&str, u32> = HashMap::new();
+    let mut fig_order: Vec<&str> = Vec::new();
+    let mut pic_ids: HashMap<&str, u32> = HashMap::new();
+    let mut pic_order: Vec<&str> = Vec::new();
+    let mut seen_formula = std::collections::HashSet::new();
+    let mut latex_set = std::collections::HashSet::new();
+    let (mut stats, mut all_refs, mut formulas_text) = (Vec::new(), Vec::new(), 0usize);
+    for s in sections {
+        let mut refs = Vec::new();
+        let mut st = SectionStat {
+            id: s.id,
+            words: s.words,
+            figures: 0,
+            formulas: 0,
+            formulas_new: 0,
+            text_bytes: 0,
+            figure_bytes: 0,
+            formula_bytes: 0,
+            formulas_text: 0,
+        };
+        for p in &s.pictures {
+            match p.kind {
+                PictureKind::Figure => {
+                    st.figures += 1;
+                    let n = *fig_ids.entry(p.key.as_str()).or_insert_with(|| {
+                        fig_order.push(p.key.as_str());
+                        st.figure_bytes += memo.figs[&p.key].len();
+                        fig_order.len() as u32 - 1
+                    });
+                    refs.push(Ref::Figure(n));
+                }
+                PictureKind::Formula => {
+                    st.formulas += 1;
+                    let new = seen_formula.insert(p.key.as_str());
+                    st.formulas_new += usize::from(new);
+                    if let Some(t) = formula_text(assets, p) {
+                        if new {
+                            st.formulas_text += 1;
+                            formulas_text += 1;
+                        }
+                        latex_set.insert(t);
+                        refs.push(Ref::FormulaText { latex: t.to_string(), block: p.block });
+                    } else {
+                        let n = *pic_ids.entry(p.key.as_str()).or_insert_with(|| {
+                            pic_order.push(p.key.as_str());
+                            if kind == Kind::A {
+                                st.formula_bytes += memo.pngs[&p.key].len();
+                            }
+                            pic_order.len() as u32 - 1
+                        });
+                        refs.push(Ref::FormulaPic { id: n, block: p.block });
+                    }
+                }
+            }
+        }
+        stats.push(st);
+        all_refs.push(refs);
+    }
+    let titles: Vec<String> = sections.iter().map(display_title).collect();
+    let ss: Vec<StreamSection> = sections
+        .iter()
+        .zip(&titles)
+        .zip(all_refs)
+        .map(|((s, t), refs)| StreamSection { title: t, text: &s.text, refs })
+        .collect();
+    let stream = container::build_text_stream(&ss)?;
+    let text = if kind == Kind::A { zopfli_bytes(&stream, zopfli::Format::Gzip) } else { flopdy_codec::encode(&stream) };
+    let (bits, pngs): (Vec<u8>, Vec<Vec<u8>>) = if kind == Kind::A {
+        (Vec::new(), pic_order.iter().map(|k| memo.pngs[*k].clone()).collect())
+    } else {
+        let list: Vec<Bitmap> = pic_order.iter().map(|k| memo.bits[*k].clone()).collect();
+        (bitmap::encode(&list), Vec::new())
+    };
+    let figures: Vec<Vec<u8>> = fig_order.iter().map(|k| memo.figs[*k].clone()).collect();
+    let figures_b: usize = figures.iter().map(Vec::len).sum();
+    let formulas_b = if kind == Kind::A { pngs.iter().map(Vec::len).sum() } else { bits.len() };
+    let parts = Parts {
+        mode: if kind == Kind::A { Mode::Browser } else { Mode::Codec },
+        wasm: if kind == Kind::B { wasm.to_vec() } else { Vec::new() },
+        text: text.clone(),
+        bits,
+        figures,
+        pngs,
+    };
+    let container = container::build(&parts);
+    let (file, key, overhead) = if kind == Kind::C {
+        (container, None, 0)
+    } else {
+        let (page, key, overhead) = page::build_page_stats(assets.open_template, &container, kind == Kind::B)?;
+        (page, Some(key), overhead)
+    };
+    Ok(Built {
+        text_b: text.len(),
+        figures_b,
+        formulas_b,
+        key,
+        overhead,
+        stats,
+        formulas_text,
+        distinct_latex: latex_set.len(),
+        stream,
+        file,
+    })
+}
+
+/// Prefix_Search: the largest `k` in `0..=n` with `fits(k)`, such that `k == n` or
+/// `fits(k + 1)` is false, even when `fits` is not monotone (a compressor can make a
+/// longer prefix a few bytes smaller). `fits(0)` must be true. Binary search, then a
+/// repair that walks up while the next prefix still fits.
+fn prefix_search<E>(n: usize, mut fits: impl FnMut(usize) -> Result<bool, E>) -> Result<usize, E> {
+    let (mut lo, mut hi) = (0usize, n + 1);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if fits(mid)? {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    while lo < n && fits(lo + 1)? {
+        lo += 1;
+    }
+    Ok(lo)
+}
+
+/// Pipelines `2a`, `2b`, `2c`: the whole Pack as one file, the longest prefix of the
+/// Sections that fits (Prefix_Search: binary search, then repair for sizes that are
+/// not monotone).
+fn single_file(
+    kind: Kind,
+    sections: &[Section],
+    enc: &dyn PictureSource,
+    assets: &Assets,
+    budget: Budget,
+) -> Result<Pack, PackError> {
+    let wasm = if kind == Kind::B { zopfli_bytes(assets.reader_wasm, zopfli::Format::Deflate) } else { Vec::new() };
+    let mut memo = Memo::default();
+    let mut built: HashMap<usize, Built> = HashMap::new();
+    let mut fits = |k: usize, memo: &mut Memo| -> Result<bool, PackError> {
+        if !built.contains_key(&k) {
+            memo.prepare(&sections[..k], enc, assets, kind)?;
+            built.insert(k, build(kind, &sections[..k], memo, assets, &wasm)?);
+        }
+        Ok(clusters_of(built[&k].file.len()) <= budget.clusters)
+    };
+    if !fits(0, &mut memo)? {
+        return Err(PackError::NothingFits);
+    }
+    let lo = prefix_search(sections.len(), |k| fits(k, &mut memo))?;
+    let b = built.remove(&lo).expect("built by fits");
+    let name = if kind == Kind::C { "DATA.FLP" } else { "OPEN.HTM" };
+    let files = DiskFiles { root: vec![(name.to_string(), b.file.clone())], pics: vec![] };
+    let (codec_bytes, zopfli_len) = if kind == Kind::A {
+        (None, None)
+    } else {
+        (Some(b.text_b), Some(zopfli_bytes(&b.stream, zopfli::Format::Gzip).len()))
+    };
+    Ok(Pack {
+        used_clusters: fat::clusters_needed(&files),
+        files,
+        sections: b.stats,
+        first_unfit: sections.get(lo).map(|s| s.title.clone()),
+        reader_bytes: b.file.len() - b.text_b - b.figures_b - b.formulas_b,
+        text_bytes: b.text_b,
+        figures_bytes: b.figures_b,
+        formulas_bytes: b.formulas_b,
+        formulas_text: b.formulas_text,
+        distinct_latex: b.distinct_latex,
+        escape_key: b.key,
+        escape_overhead: b.overhead,
+        codec_bytes,
+        zopfli_bytes: zopfli_len,
     })
 }
 
@@ -243,16 +551,21 @@ pub fn run(
     pipeline: &str,
     sections: &[Section],
     enc: &dyn PictureSource,
-    template: &str,
+    assets: &Assets,
     budget: Budget,
 ) -> Result<Pack, PackError> {
-    if !PIPELINES.contains(&pipeline) {
-        return Err(PackError::UnknownPipeline {
-            given: pipeline.to_string(),
-            available: PIPELINES.iter().map(|s| s.to_string()).collect(),
-        });
-    }
-    let pack = baseline(sections, enc, template, budget)?;
+    let pack = match pipeline {
+        "baseline" => baseline(sections, enc, assets.builtin_template, budget)?,
+        "2a" => single_file(Kind::A, sections, enc, assets, budget)?,
+        "2b" => single_file(Kind::B, sections, enc, assets, budget)?,
+        "2c" => single_file(Kind::C, sections, enc, assets, budget)?,
+        other => {
+            return Err(PackError::UnknownPipeline {
+                given: other.to_string(),
+                available: PIPELINES.iter().map(|s| s.to_string()).collect(),
+            })
+        }
+    };
     let (_, stats) = fat::write_image(&pack.files)?;
     if stats.used_clusters != pack.used_clusters {
         return Err(PackError::ClusterModelMismatch { model: pack.used_clusters, fat: stats.used_clusters });
@@ -311,6 +624,7 @@ mod tests {
             id,
             book: "b".into(),
             title: format!("T{id}"),
+            stem_title: false,
             text: text.into(),
             words: text.split_whitespace().count(),
             pictures: pics,
@@ -452,16 +766,16 @@ mod tests {
     #[test]
     fn run_rechecks_with_fatfs() {
         let secs = vec![section(0, "hello world", vec![pic(1, PictureKind::Formula, true)])];
-        let pack = run("baseline", &secs, &Fake::new(), TEMPLATE, Budget { clusters: BUDGET_R00 }).unwrap();
+        let pack = run("baseline", &secs, &Fake::new(), &assets(&Default::default()), Budget { clusters: BUDGET_R00 }).unwrap();
         assert_eq!(pack.sections.len(), 1);
     }
 
     #[test]
     fn unknown_pipeline_lists_available() {
-        let e = run("nope", &[], &Fake::new(), TEMPLATE, Budget { clusters: 10 }).unwrap_err();
+        let e = run("nope", &[], &Fake::new(), &assets(&Default::default()), Budget { clusters: 10 }).unwrap_err();
         assert!(matches!(e, PackError::UnknownPipeline { .. }));
         let m = e.to_string();
-        assert!(m.contains("nope") && m.contains("baseline"));
+        assert!(m.contains("nope") && m.contains("baseline, 2a, 2b, 2c"));
     }
 
     #[test]
@@ -469,5 +783,292 @@ mod tests {
         let src = include_str!("pack.rs");
         let code = src.split("#[cfg(test)]").next().unwrap();
         assert!(!code.contains("formula_cache") && !code.contains(".tsv"));
+    }
+
+    // ---------- Iteration 2: pipelines 2a, 2b, 2c ----------
+
+    const OPEN: &str = include_str!("../../../reader/open.html");
+    const KINDS: [(&str, Kind); 3] = [("2a", Kind::A), ("2b", Kind::B), ("2c", Kind::C)];
+
+    fn fake_wasm() -> Vec<u8> {
+        (0..600u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect()
+    }
+
+    fn cache() -> HashMap<String, String> {
+        [("p1", r"\frac{1}{2}"), ("p3", r"\alpha"), ("p5", ""), ("p7", "x^2 + y_1"), ("p9", r"\sqrt[3]{8}")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn assets(formulas: &HashMap<String, String>) -> Assets<'_> {
+        // the wasm is leaked once: the tests need a `&'static`-like slice for a few bytes
+        static WASM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        Assets { builtin_template: TEMPLATE, open_template: OPEN, reader_wasm: WASM.get_or_init(fake_wasm), formulas }
+    }
+
+    /// Sections whose text has one U+FFFC marker per picture.
+    fn marked(id: usize, words: &str, pics: Vec<PictureRef>) -> Section {
+        let mut text = words.to_string();
+        for _ in &pics {
+            text.push_str(" and \u{FFFC} then");
+        }
+        section(id, &text, pics)
+    }
+
+    fn arb_marked() -> impl Strategy<Value = Vec<Section>> {
+        let pic_s = (0u8..12, any::<bool>()).prop_map(|(i, b)| pic(i, if i % 2 == 0 { PictureKind::Figure } else { PictureKind::Formula }, b));
+        prop::collection::vec(("[a-z \\n]{0,1200}", prop::collection::vec(pic_s, 0..5)), 0..12)
+            .prop_map(|v| v.into_iter().enumerate().map(|(i, (t, p))| marked(i, &t, p)).collect())
+    }
+
+    /// The reference reader of a page: the payload string of the template, unescaped, mapped back, XORed.
+    fn read_page(page: &[u8]) -> Vec<u8> {
+        let find = |from: usize, pat: &[u8]| from + page[from..].windows(pat.len()).position(|w| w == pat).unwrap();
+        let k0 = find(0, b"const K=") + 8;
+        let k1 = k0 + page[k0..].iter().position(|b| !b.is_ascii_digit()).unwrap();
+        let key: u8 = std::str::from_utf8(&page[k0..k1]).unwrap().parse().unwrap();
+        let start = find(k1, b"P=`") + 3;
+        let mut i = start;
+        loop {
+            match page[i] {
+                b'\\' => i += 2,
+                b'`' => break,
+                _ => i += 1,
+            }
+        }
+        let cps = page::unescape(&page[start..i]).unwrap();
+        page::chars_to_bytes(&cps).unwrap().iter().map(|b| b ^ key).collect()
+    }
+
+    fn container_of(kind: Kind, file: &[u8]) -> Parts {
+        container::parse(&if kind == Kind::C { file.to_vec() } else { read_page(file) }).unwrap()
+    }
+
+    /// Properties 12 and requirements 3.7, 3.8, 4.7: the carried words and pictures are the ingested ones.
+    fn check_carried(kind: Kind, secs: &[Section], pack: &Pack, enc: &Fake, formulas: &HashMap<String, String>) {
+        let parts = container_of(kind, &pack.files.root[0].1);
+        let stream = if kind == Kind::A {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(&parts.text[..]).read_to_end(&mut out).unwrap();
+            out
+        } else {
+            flopdy_codec::decode(&parts.text).unwrap()
+        };
+        let bits = if kind == Kind::A { vec![] } else { bitmap::decode(&parts.bits).unwrap() };
+        let got = container::split_text_stream(&stream).unwrap();
+        assert_eq!(got.len(), pack.sections.len());
+        let (mut figs, mut pics) = (0usize, 0usize);
+        for ((title, body), s) in got.iter().zip(secs) {
+            assert_eq!(*title, display_title(s));
+            let (text, refs) = container::parse_refs(body).unwrap();
+            assert_eq!(text, s.text, "wording must be exact");
+            assert_eq!(refs.len(), s.pictures.len());
+            for (r, p) in refs.iter().zip(&s.pictures) {
+                match r {
+                    Ref::Figure(id) => {
+                        assert_eq!(parts.figures[*id as usize], enc.figure(&p.path).unwrap());
+                        figs = figs.max(*id as usize + 1);
+                    }
+                    Ref::FormulaPic { id, block } => {
+                        assert_eq!(*block, p.block);
+                        let b = enc.bitmap(&p.path).unwrap();
+                        if kind == Kind::A {
+                            assert_eq!(parts.pngs[*id as usize], img::png1(&b));
+                        } else {
+                            assert_eq!(bits[*id as usize], b);
+                        }
+                        pics = pics.max(*id as usize + 1);
+                    }
+                    Ref::FormulaText { latex, .. } => {
+                        assert_eq!(formulas[p.path.file_stem().unwrap().to_str().unwrap()], *latex);
+                    }
+                }
+            }
+        }
+        assert_eq!((parts.figures.len(), if kind == Kind::A { parts.pngs.len() } else { bits.len() }), (figs, pics), "ids are dense");
+    }
+
+    fn big_budget(b: usize) -> Budget {
+        Budget { clusters: b }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        // Feature: self-opening-disk, Property 10: Prefix_Search result
+        #[test]
+        fn pack_prefix_search_result(secs in arb_marked(), b in prop::sample::select(vec![26usize, 40, 90, 300, BUDGET_R10])) {
+            let (enc, f) = (Fake::new(), cache());
+            for (name, _) in KINDS {
+                let pack = match run(name, &secs, &enc, &assets(&f), big_budget(b)) {
+                    Ok(p) => p,
+                    Err(PackError::NothingFits) => { prop_assert!(b < 40); continue }
+                    Err(e) => return Err(TestCaseError::fail(e.to_string())),
+                };
+                let k = pack.sections.len();
+                prop_assert!(pack.used_clusters <= b);
+                prop_assert_eq!(pack.files.root.len(), 1);
+                prop_assert!(pack.files.pics.is_empty());
+                prop_assert_eq!(pack.files.root[0].0.as_str(), if name == "2c" { "DATA.FLP" } else { "OPEN.HTM" });
+                prop_assert_eq!(pack.used_clusters, pack.files.root[0].1.len().div_ceil(512));
+                if k < secs.len() {
+                    let more = run(name, &secs[..=k], &enc, &assets(&f), big_budget(usize::MAX)).unwrap();
+                    prop_assert!(more.used_clusters > b, "{} fits with Section {}", name, k);
+                    prop_assert_eq!(pack.first_unfit.as_deref(), Some(secs[k].title.as_str()));
+                } else {
+                    prop_assert!(pack.first_unfit.is_none());
+                }
+                if b == BUDGET_R10 { prop_assert!(fat::DATA_CLUSTERS - pack.used_clusters >= 285); }
+            }
+        }
+
+        // Feature: self-opening-disk, Property 11: Pipelines are deterministic
+        #[test]
+        fn pack_pipelines_are_deterministic(secs in arb_marked()) {
+            let f = cache();
+            for (name, _) in KINDS {
+                let a = run(name, &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+                let b = run(name, &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+                prop_assert_eq!(&a.files, &b.files);
+                prop_assert_eq!(&a.sections, &b.sections);
+                prop_assert_eq!((a.escape_key, a.escape_overhead, a.codec_bytes), (b.escape_key, b.escape_overhead, b.codec_bytes));
+            }
+        }
+
+        // Feature: self-opening-disk, Property 12: Carried words are the ingested words
+        #[test]
+        fn pack_carried_words_are_the_ingested_words(secs in arb_marked()) {
+            let (enc, f) = (Fake::new(), cache());
+            for (name, kind) in KINDS {
+                let pack = run(name, &secs, &enc, &assets(&f), big_budget(BUDGET_R10)).unwrap();
+                prop_assert_eq!(pack.sections.len(), secs.len());
+                check_carried(kind, &secs, &pack, &enc, &f);
+            }
+        }
+
+        // Feature: self-opening-disk, Property 14: Formula accounting
+        #[test]
+        fn pack_formula_accounting(secs in arb_marked()) {
+            let f = cache();
+            let pack = run("2c", &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+            let mut keys: Vec<&str> = vec![];
+            let mut text_keys: Vec<&str> = vec![];
+            for p in secs.iter().flat_map(|s| &s.pictures).filter(|p| p.kind == PictureKind::Formula) {
+                if !keys.contains(&p.key.as_str()) { keys.push(&p.key); }
+                let t = f.get(p.path.to_str().unwrap()).filter(|t| !t.is_empty() && latex::check(t.as_bytes()).is_ok());
+                if t.is_some() && !text_keys.contains(&p.key.as_str()) { text_keys.push(&p.key); }
+            }
+            prop_assert_eq!(pack.sections.iter().map(|s| s.formulas_new).sum::<usize>(), keys.len());
+            prop_assert_eq!(pack.sections.iter().map(|s| s.formulas_text).sum::<usize>(), text_keys.len());
+            prop_assert_eq!(pack.formulas_text, text_keys.len());
+            // never both: a text key has no bitmap
+            let parts = container_of(Kind::C, &pack.files.root[0].1);
+            prop_assert_eq!(bitmap::decode(&parts.bits).unwrap().len(), keys.len() - text_keys.len());
+        }
+
+        // search with a size function that is not monotone by a few bytes
+        #[test]
+        fn pack_prefix_search_survives_noisy_sizes(n in 0usize..40, budget in 0usize..4200, noise in prop::collection::vec(0usize..60, 41)) {
+            let size = |k: usize| 100 * k + noise[k];
+            let fits = |k: usize| Ok::<_, ()>(k == 0 || size(k) <= budget);
+            let r = prefix_search(n, fits).unwrap();
+            prop_assert!(r == 0 || size(r) <= budget);
+            prop_assert!(r == n || size(r + 1) > budget);
+        }
+    }
+
+    #[test]
+    fn pack_decisions_unknown_empty_and_rejected_stay_pictures() {
+        let f = cache();
+        let secs = vec![marked(0, "w", vec![
+            pic(1, PictureKind::Formula, false), // cache: accepted LaTeX -> text
+            pic(3, PictureKind::Formula, false), // rejected by the Latex_Check -> picture
+            pic(5, PictureKind::Formula, false), // empty LaTeX -> picture
+            pic(11, PictureKind::Formula, false), // stem not in the cache -> picture
+        ])];
+        let pack = run("2c", &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+        assert_eq!((pack.sections[0].formulas_new, pack.sections[0].formulas_text, pack.formulas_text), (4, 1, 1));
+        let parts = container_of(Kind::C, &pack.files.root[0].1);
+        assert_eq!(bitmap::decode(&parts.bits).unwrap().len(), 3);
+        // the empty cache turns every Formula into a picture
+        let none = HashMap::new();
+        let pack = run("2c", &secs, &Fake::new(), &assets(&none), big_budget(BUDGET_R10)).unwrap();
+        assert_eq!(pack.formulas_text, 0);
+    }
+
+    #[test]
+    fn pack_reserved_byte_names_the_section_and_changes_nothing() {
+        let f = cache();
+        let mut s = section(0, "fine", vec![]);
+        s.title = "Bad one".into();
+        s.text = "a\u{1}b".into();
+        let e = run("2b", &[s], &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap_err();
+        assert!(matches!(e, PackError::Stream(StreamError::ReservedByte { .. })));
+        assert!(e.to_string().contains("Bad one"), "{e}");
+    }
+
+    #[test]
+    fn pack_page_has_the_wasm_code_only_for_2b() {
+        let f = cache();
+        let secs = vec![marked(0, "hello", vec![pic(0, PictureKind::Figure, true)])];
+        let has = |name: &str| {
+            let p = run(name, &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+            String::from_utf8_lossy(&p.files.root[0].1).contains("WebAssembly")
+        };
+        assert!(!has("2a") && has("2b"));
+        let c = run("2c", &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+        assert_eq!(c.files.root[0].0, "DATA.FLP");
+        assert_eq!(c.files.root[0].1[..2], [0xF2, 1]);
+        assert_eq!((c.escape_key, c.reader_bytes < 40), (None, true), "2c has no page and no escape");
+    }
+
+    #[test]
+    fn pack_stem_title_gets_the_book_name() {
+        let f = cache();
+        let mut s = section(0, "words", vec![]);
+        s.stem_title = true;
+        s.title = "ll".into();
+        s.book = "NS Grade 5".into();
+        let p = run("2c", &[s], &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+        let parts = container_of(Kind::C, &p.files.root[0].1);
+        let st = flopdy_codec::decode(&parts.text).unwrap();
+        assert_eq!(container::split_text_stream(&st).unwrap()[0].0, "NS Grade 5 \u{b7} ll");
+    }
+
+    #[test]
+    fn pack_nothing_fits_and_unknown_pipeline() {
+        let f = cache();
+        for name in ["2a", "2b", "2c"] {
+            let e = run(name, &[], &Fake::new(), &assets(&f), big_budget(0)).unwrap_err();
+            assert!(matches!(e, PackError::NothingFits), "{name}");
+        }
+        let e = run("1", &[], &Fake::new(), &assets(&f), big_budget(5)).unwrap_err();
+        assert!(e.to_string().contains("baseline, 2a, 2b, 2c"));
+    }
+
+    #[test]
+    fn pack_escape_overhead_is_small_on_a_codec_like_payload() {
+        // pseudo-random bytes look like Codec output; the key search keeps the cost under 2%
+        let mut x = 12345u32;
+        let payload: Vec<u8> = (0..200_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; (x >> 8) as u8 }).collect();
+        let (_, _, overhead) = page::build_page_stats(OPEN, &payload, true).unwrap();
+        assert!(overhead * 50 < payload.len(), "overhead {overhead} of {}", payload.len());
+    }
+
+    #[test]
+    fn pack_baseline_output_is_unchanged() {
+        use sha2::{Digest, Sha256};
+        let secs: Vec<Section> = (0..4)
+            .map(|i| section(i, &"alpha beta gamma delta ".repeat(40 + i * 7), vec![pic(i as u8, if i % 2 == 0 { PictureKind::Figure } else { PictureKind::Formula }, true)]))
+            .collect();
+        let f = HashMap::new();
+        let pack = run("baseline", &secs, &Fake::new(), &assets(&f), big_budget(BUDGET_R10)).unwrap();
+        let mut h = Sha256::new();
+        for (n, b) in &pack.files.root { h.update(n.as_bytes()); h.update(b); }
+        for (n, b) in &pack.files.pics { h.update(n.to_le_bytes()); h.update(b); }
+        let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "c0a18247803ce17cd8f952577f6cd48188f737807e9d096fd3e638d86f166980");
+        assert_eq!(pack.used_clusters, fat::clusters_needed(&pack.files));
     }
 }

@@ -6,7 +6,7 @@ One commit per task, no push, no co-author lines. Write all the code of a task, 
   - Verify: `cargo test -p flopdy latex_ && cargo test -p flopdy open_check`
 - [x] 1. Request format and Library (`library.rs`), property tests for ranges and requests, never-panic parser.
   - Verify: `cargo test -p flopdy library_`
-- [ ] 2. Reply disk and `flopdy answer` (`post.rs`, `main.rs`), property test: never sends a Section in `have` or not picked.
+- [x] 2. Reply disk and `flopdy answer` (`post.rs`, `main.rs`), property test: never sends a Section in `have` or not picked.
   - Verify: `cargo test -p flopdy post_`, one real `answer` run
 - [ ] 3. "Ask the town" in `reader/open3.html`, Node check.
   - Verify: `cargo test -p flopdy ask_`

@@ -222,7 +222,7 @@ fn run_disk(
 }
 
 /// The Formula cache for a Pipeline: empty for the baseline, which never reads it.
-fn load_formulas(pipeline: &str) -> Result<std::collections::HashMap<String, String>, String> {
+pub(crate) fn load_formulas(pipeline: &str) -> Result<std::collections::HashMap<String, String>, String> {
     if pipeline == "baseline" {
         return Ok(Default::default());
     }
@@ -230,6 +230,18 @@ fn load_formulas(pipeline: &str) -> Result<std::collections::HashMap<String, Str
 }
 
 /// Runs the CLI. `args` excludes the program name. Returns the exit code.
+/// The assets of every Pipeline, embedded in the binary.
+pub(crate) fn assets(formulas: &std::collections::HashMap<String, String>) -> Assets<'_> {
+    Assets {
+        builtin_template: TEMPLATE,
+        open_template: OPEN_TEMPLATE,
+        open3_template: OPEN3_TEMPLATE,
+        reader_wasm: READER_WASM,
+        reader3_wasm: READER3_WASM,
+        formulas,
+    }
+}
+
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     if args.first().map(String::as_str) != Some("bench") || args.len() < 3 || args.len() > 4 {
         let _ = writeln!(err, "{USAGE}");

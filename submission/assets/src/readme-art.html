@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- README art for Flopdy. Rendered frame by frame by ../generate-readme-assets.mjs: open with #banner or #loop, then call draw(t). -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,650;0,9..144,800;1,9..144,500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root { --night:#26244a; --night2:#1b1a36; --paper:#fbf7ef; --bone:#ece6d8; --pump:#e8772e; --pump2:#f2903f; --moss:#3f6b56; --violet:#5b4a8b; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: Inter, sans-serif; background: var(--night2); }
+  .stage { position: relative; overflow: hidden; background: radial-gradient(ellipse at 70% 40%, #34306a 0%, var(--night) 45%, var(--night2) 100%); color: var(--paper); }
+  .serif { font-family: Fraunces, serif; }
+  .abs { position: absolute; }
+  .floppy { width: 100%; height: 100%; }
+  .book { position: absolute; width: 34px; height: 46px; border-radius: 3px 5px 5px 3px; box-shadow: inset 5px 0 0 rgba(0,0,0,.22), 0 4px 10px rgba(0,0,0,.35); }
+  .chip { position: absolute; padding: 9px 18px; border-radius: 999px; font-weight: 700; font-size: 20px; white-space: nowrap; }
+  .card { position: absolute; border-radius: 22px; background: rgba(251,247,239,.07); border: 2px solid rgba(251,247,239,.14); text-align: center; padding-top: 20px; }
+  .card h3 { font-family: Fraunces, serif; font-weight: 650; font-size: 32px; }
+  .card p { font-size: 17px; opacity: .75; margin-top: 6px; }
+  .card .tag { display: inline-block; margin-top: 14px; padding: 6px 14px; border-radius: 99px; font-size: 15px; font-weight: 800; letter-spacing: 2px; }
+  .on { border-color: var(--pump2); background: rgba(242,144,63,.14); }
+</style></head><body>
+<template id="disk">
+  <svg class="floppy" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+    <path d="M10 4H50L60 14V54a6 6 0 0 1-6 6H10a6 6 0 0 1-6-6V10a6 6 0 0 1 6-6z" fill="#3a3670" stroke="#fbf7ef" stroke-opacity=".25" stroke-width=".8"/>
+    <rect x="18" y="4" width="26" height="17" fill="#ece6d8"/><rect x="34" y="7.5" width="6" height="10" rx="1" fill="#26244a"/>
+    <rect x="11" y="27" width="42" height="29" rx="3" fill="#fbf7ef"/>
+    <ellipse cx="26.5" cy="47" rx="6" ry="6.6" fill="#e8772e"/><ellipse cx="37.5" cy="47" rx="6" ry="6.6" fill="#e8772e"/><ellipse cx="32" cy="47" rx="6" ry="7.2" fill="#f2903f"/>
+    <path d="M27.3 46l2-2.8 2 2.8zm5.4 0l2-2.8 2 2.8zM27.5 50q4.5 3.2 9 0l-1.8.9-1.4-.9-1.3.9-1.3-.9-1.4.9z" fill="#26244a"/>
+    <path d="M32 33.2l10 3.3-10 3.3-10-3.3z" fill="#26244a"/><rect x="28" y="38" width="8" height="3.2" fill="#26244a"/>
+    <path d="M42 36.5v4.6" stroke="#3f6b56" stroke-width="1.3"/><circle cx="42" cy="41.6" r="1.2" fill="#3f6b56"/>
+  </svg>
+</template>
+
+<!-- BANNER 1600x560 (still) -->
+<div id="banner" class="stage" style="width:1600px;height:560px;display:none">
+  <div class="abs" style="left:90px;top:84px;font-size:20px;font-weight:800;letter-spacing:5px;color:var(--pump2)">KIROWEEN 2026 · RESURRECTION</div>
+  <div class="abs serif" style="left:84px;top:118px;font-size:150px;font-weight:800;letter-spacing:-3px;line-height:1">Flopdy</div>
+  <div class="abs serif" style="left:90px;top:300px;font-size:44px;font-weight:500;line-height:1.25">1.44&nbsp;MB · Fifteen schoolbooks ·<br><i style="color:var(--pump2)">Zero internet.</i></div>
+  <div class="abs" style="left:90px;top:440px;font-size:22px;opacity:.72;width:760px;line-height:1.45">A school with no internet orders its books on a floppy disk.<br>Anyone carries it to town. It comes back full of books.</div>
+  <div id="bdisk" class="abs" style="left:1050px;top:70px;width:420px;height:420px;transform:rotate(-8deg);filter:drop-shadow(0 30px 40px rgba(0,0,0,.45))"></div>
+  <div id="bbooks"></div>
+</div>
+
+<!-- LOOP 1280x560 (animated, 8 s) -->
+<div id="loop" class="stage" style="width:1280px;height:560px;display:none">
+  <div class="abs serif" style="left:0;right:0;top:26px;text-align:center;font-size:36px;font-weight:650">One floppy disk. One round trip.</div>
+  <svg class="abs" style="left:0;top:0" width="1280" height="520">
+    <path d="M300 300 Q640 170 980 300" fill="none" stroke="#fbf7ef" stroke-opacity=".25" stroke-width="4" stroke-dasharray="10 12"/>
+    <path d="M980 360 Q640 490 300 360" fill="none" stroke="#fbf7ef" stroke-opacity=".25" stroke-width="4" stroke-dasharray="10 12"/>
+  </svg>
+  <div id="cSchool" class="card" style="left:60px;top:200px;width:250px;height:250px">
+    <div style="font-size:54px">🏫</div><h3>School</h3><p>no internet</p><span class="tag" style="background:#5b4a8b">OFFLINE</span>
+  </div>
+  <div id="cTown" class="card" style="left:970px;top:200px;width:250px;height:250px">
+    <div style="font-size:54px">🏙️</div><h3>Town</h3><p>any computer online</p><span class="tag" style="background:var(--moss)">ONLINE</span>
+  </div>
+  <div id="ldisk" class="abs" style="width:90px;height:90px"></div>
+  <div id="lfill" class="abs" style="height:8px;border-radius:4px;background:var(--pump2)"></div>
+  <div id="cap" class="abs" style="left:340px;width:600px;top:300px;text-align:center;font-size:23px;font-weight:600;line-height:1.35"></div>
+  <div id="steps" class="abs" style="left:0;right:0;top:500px;text-align:center"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const disk = () => $('disk').content.cloneNode(true);
+const ease = x => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
+const BOOK = ['#e8772e', '#3f6b56', '#5b4a8b', '#f2903f', '#c9b48a', '#7b6fb0', '#5e8f76'];
+const mode = location.hash.slice(1);
+$(mode).style.display = 'block';
+
+if (mode === 'banner') {
+  $('bdisk').append(disk());
+  // fifteen books fanned around the disk
+  for (let i = 0; i < 15; i++) {
+    const a = -2.5 + i * 0.36, r = 270;
+    const b = document.createElement('div'); b.className = 'book';
+    b.style.background = BOOK[i % BOOK.length];
+    b.style.left = (1260 + Math.cos(a) * r * 1.05 - 17) + 'px';
+    b.style.top = (280 + Math.sin(a) * r * .82 - 23) + 'px';
+    b.style.transform = `rotate(${a * 57 + 90}deg)`;
+    b.style.opacity = .9;
+    $('bbooks').append(b);
+  }
+}
+
+const STEPS = ['1 · Tick the chapters', '2 · Carry the disk', '3 · Town fills it', '4 · Read it offline'];
+const CAPS = ['The teacher ticks the chapters the class needs.<br>The order is saved on the floppy.',
+  'Anyone going to town carries it.<br>A bus, a parent, a teacher.',
+  'Any online computer fills the same disk<br>with exactly those chapters.',
+  'Back at school: double-click OPEN.HTM.<br>The books open in any browser.'];
+if (mode === 'loop') {
+  $('ldisk').append(disk());
+  STEPS.forEach((s, i) => { const c = document.createElement('span'); c.className = 'chip'; c.style.position = 'relative'; c.style.margin = '0 6px'; c.style.fontSize = '17px'; c.id = 'st' + i; c.textContent = s; $('steps').append(c); });
+}
+
+// t in seconds, loop length 8 s
+window.draw = t => {
+  if (mode !== 'loop') return;
+  const ph = Math.min(3, Math.floor(t / 2)), u = (t % 2) / 2;
+  let x, y, fill = 0;
+  const bez = (p0, p1, p2, s) => (1 - s) * (1 - s) * p0 + 2 * (1 - s) * s * p1 + s * s * p2;
+  if (ph === 0) { x = 185; y = 150 - 8 * Math.sin(u * 6.28); }
+  else if (ph === 1) { const s = ease(u); x = bez(300, 640, 980, s); y = bez(250, 120, 250, s) - 45; }
+  else if (ph === 2) { x = 1095; y = 150; fill = ease(u * 1.3); }
+  else { const s = ease(u); x = bez(980, 640, 300, s); y = bez(380, 500, 380, s) - 20; fill = 1; }
+  if (ph === 3 && u > .85) { x = 185; y = 150; }
+  $('ldisk').style.left = (x - 45) + 'px'; $('ldisk').style.top = (y - 45) + 'px';
+  $('ldisk').style.transform = `rotate(${ph === 1 || ph === 3 ? Math.sin(u * 9) * 8 : 0}deg)`;
+  $('lfill').style.left = (x - 45) + 'px'; $('lfill').style.top = (y + 52) + 'px'; $('lfill').style.width = (90 * fill) + 'px';
+  $('cap').innerHTML = CAPS[ph];
+  $('cap').style.top = '280px';
+  $('cSchool').classList.toggle('on', ph === 0 || ph === 3);
+  $('cTown').classList.toggle('on', ph === 2);
+  STEPS.forEach((_, i) => { const c = $('st' + i); c.style.background = i === ph ? 'var(--pump)' : 'rgba(251,247,239,.08)'; c.style.color = i === ph ? '#fff' : 'rgba(251,247,239,.6)'; });
+};
+window.ready = document.fonts.ready.then(() => true);
+</script>
+</body></html>

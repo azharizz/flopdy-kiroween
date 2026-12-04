@@ -4,7 +4,7 @@ One commit per task, no push, no co-author lines. Write all the code of a task, 
 
 - [x] 0. Full Formula cache: copy 8,364 readings, `latex::check_wide`, `open3.html` draws them, `latex_whole_cache_is_accepted` checks every entry, re-bench `3b` maths 10%.
   - Verify: `cargo test -p flopdy latex_ && cargo test -p flopdy open_check`
-- [ ] 1. Request format and Library (`library.rs`), property tests for ranges and requests, never-panic parser.
+- [x] 1. Request format and Library (`library.rs`), property tests for ranges and requests, never-panic parser.
   - Verify: `cargo test -p flopdy library_`
 - [ ] 2. Reply disk and `flopdy answer` (`post.rs`, `main.rs`), property test: never sends a Section in `have` or not picked.
   - Verify: `cargo test -p flopdy post_`, one real `answer` run

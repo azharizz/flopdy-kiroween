@@ -5,6 +5,7 @@ mod formula_cache;
 mod img;
 mod ingest;
 mod latex;
+mod library;
 mod page;
 mod pack;
 mod read;

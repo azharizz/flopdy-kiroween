@@ -10,8 +10,8 @@ What Kiro did and found, newest last.
 - Found while building: `fatfs` with its `alloc` feature writes a long-name entry per file, so the picture directory grew one cluster per 8 pictures. Built with features `["std"]` only. `design.md` updated.
 - Found by Proptest: a resize bug for very tall pictures (shrinks to w = 94, h = 4605). Regression file `crates/flopdy/proptest-regressions/img.txt` committed (`00603ef`).
 - First benchmark (`4d37f19`): 595 science and 870 maths Sections. Maths stopped at "Write the final answer" in both rows.
-- Human review found that every h1/h2 started a Section. Fixed to one Section per chapter (55 science, 96 maths). Also fixed XHTML self-closing tags (`<a .../>`) that hid two chapter h1s ("Nutrition", "Skeletons as structures"). Commit `ea209cc` "Ingester: one Section per chapter". Results at 10% Reserve: 15/55 science, 7/96 maths (`444b386`).
-- Review found that Formulas counted uses (1,091) instead of distinct Formulas (822). Fixed in `f663d46` "Bench: count distinct Formulas".
+- Review (Claude Code, passed to Kiro by the developer) found that every h1/h2 started a Section. Fixed to one Section per chapter (55 science, 96 maths). Also fixed XHTML self-closing tags (`<a .../>`) that hid two chapter h1s ("Nutrition", "Skeletons as structures"). Commit `ea209cc` "Ingester: one Section per chapter". Results at 10% Reserve: 15/55 science, 7/96 maths (`444b386`).
+- Review (Claude Code) found that Formulas counted uses (1,091) instead of distinct Formulas (822). Fixed in `f663d46` "Bench: count distinct Formulas".
 - Added steering (product, tech, structure, disk-budget) in `ac7f82c`, and the agents `flopdy-builder` and `flopdy-reviewer` (`ac6dba4`, `74888de`).
 - Added hooks `disk-budget-check` and `pre-commit-gate`.
 - Unverified, PENDING HUMAN: `fsck.fat -n` on each image, OS mount check, opening `OPEN.HTM` in a browser.

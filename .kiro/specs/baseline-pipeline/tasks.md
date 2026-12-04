@@ -44,10 +44,10 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - [x] 5.3 Ignored real-data test over the four books (non-zero Sections, no error).
   - Verify: `cargo test -p flopdy ingest && cargo test -p flopdy ingest -- --ignored`
 
-- [ ] 6. Image_Encoder
-  - [ ] 6.1 Tests first: property 8 (`target_size`), property 9 (greyscale PNG, cache hit), AVIF `ftyp` check, undecodable file error.
+- [x] 6. Image_Encoder
+  - [x] 6.1 Tests first: property 8 (`target_size`), property 9 (greyscale PNG, cache hit), AVIF `ftyp` check, undecodable file error.
     - _Requirements: 5.1 to 5.7_
-  - [ ] 6.2 Implement `img.rs` (`image`, `ravif`, SHA-256 cache, `rayon` ordered encode).
+  - [x] 6.2 Implement `img.rs` (`image`, `ravif`, SHA-256 cache, `rayon` ordered encode).
   - Verify: `cargo test -p flopdy img`
 
 - [ ] 7. Built-in reader template

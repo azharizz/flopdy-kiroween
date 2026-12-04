@@ -142,49 +142,78 @@ pub fn encode(pics: &[Bitmap]) -> Vec<u8> {
     enc.finish()
 }
 
-/// Decodes a stream made by [`encode`]. Never panics; checks every size
-/// against the limits before it allocates.
-pub fn decode(data: &[u8]) -> Result<Vec<Bitmap>, CodecError> {
-    let (n, mut at) = get_varint(data).ok_or(CodecError::BadBitmap)?;
-    if n > data.len() / 2 {
-        return Err(CodecError::BadBitmap);
-    }
-    let mut sizes = Vec::with_capacity(n);
-    let mut total = 0usize;
-    for _ in 0..n {
-        let (w, a) = get_varint(&data[at..]).ok_or(CodecError::BadBitmap)?;
-        at += a;
-        let (h, a) = get_varint(&data[at..]).ok_or(CodecError::BadBitmap)?;
-        at += a;
-        if !(1..=MAX_SIDE).contains(&w) || !(1..=MAX_SIDE).contains(&h) {
+/// Decodes the pictures of a stream one at a time, so a page can work in small chunks.
+pub struct BitmapDecoder<'a> {
+    m: PixModel,
+    dec: Decoder<'a>,
+    sizes: Vec<(usize, usize)>,
+    next: usize,
+}
+
+impl<'a> BitmapDecoder<'a> {
+    /// Reads the header and checks every size against the limits before it allocates.
+    pub fn new(data: &'a [u8]) -> Result<Self, CodecError> {
+        let (n, mut at) = get_varint(data).ok_or(CodecError::BadBitmap)?;
+        if n > data.len() / 2 {
             return Err(CodecError::BadBitmap);
         }
-        total += w * h;
-        if total > MAX_PIXELS {
-            return Err(CodecError::BadBitmap);
+        let mut sizes = Vec::with_capacity(n);
+        let mut total = 0usize;
+        for _ in 0..n {
+            let (w, a) = get_varint(&data[at..]).ok_or(CodecError::BadBitmap)?;
+            at += a;
+            let (h, a) = get_varint(&data[at..]).ok_or(CodecError::BadBitmap)?;
+            at += a;
+            if !(1..=MAX_SIDE).contains(&w) || !(1..=MAX_SIDE).contains(&h) {
+                return Err(CodecError::BadBitmap);
+            }
+            total += w * h;
+            if total > MAX_PIXELS {
+                return Err(CodecError::BadBitmap);
+            }
+            sizes.push((w, h));
         }
-        sizes.push((w, h));
+        Ok(BitmapDecoder { m: PixModel::new(), dec: Decoder::new(&data[at..]), sizes, next: 0 })
     }
-    let mut m = PixModel::new();
-    let mut dec = Decoder::new(&data[at..]);
-    let mut pics = Vec::with_capacity(n);
-    for (w, h) in sizes {
+
+    pub fn len(&self) -> usize {
+        self.sizes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sizes.is_empty()
+    }
+
+    /// The next picture, or `None` after the last one.
+    pub fn next_bitmap(&mut self) -> Result<Option<Bitmap>, CodecError> {
+        let Some(&(w, h)) = self.sizes.get(self.next) else { return Ok(None) };
+        self.next += 1;
         let (mut buf, pw) = padded(w, h);
         let mut px = vec![0u8; w * h];
         for y in 0..h {
             for x in 0..w {
                 let pos = (y + PAD_Y) * pw + x + PAD_X;
-                let pr = m.predict(&buf, pos, pw);
-                let bit = dec.bit(pr);
-                m.update(bit);
+                let pr = self.m.predict(&buf, pos, pw);
+                let bit = self.dec.bit(pr);
+                self.m.update(bit);
                 buf[pos] = bit as u8;
                 px[y * w + x] = bit as u8;
             }
-            if dec.overrun > 0 {
+            if self.dec.overrun > 0 {
                 return Err(CodecError::Truncated);
             }
         }
-        pics.push(Bitmap { w, h, px });
+        Ok(Some(Bitmap { w, h, px }))
+    }
+}
+
+/// Decodes a stream made by [`encode`]. Never panics; checks every size
+/// against the limits before it allocates.
+pub fn decode(data: &[u8]) -> Result<Vec<Bitmap>, CodecError> {
+    let mut d = BitmapDecoder::new(data)?;
+    let mut pics = Vec::with_capacity(d.len());
+    while let Some(b) = d.next_bitmap()? {
+        pics.push(b);
     }
     Ok(pics)
 }

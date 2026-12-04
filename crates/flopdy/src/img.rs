@@ -8,6 +8,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use flopdy_codec::bitmap::Bitmap;
+use flopdy_codec::drawing::Drawing;
 use image::{DynamicImage, ImageEncoder, RgbImage};
 use sha2::{Digest, Sha256};
 
@@ -29,20 +30,25 @@ pub enum ImgError {
     Encode { path: PathBuf, reason: String },
 }
 
-/// Size after the 320 px rule: never enlarged, aspect ratio kept, sides >= 1.
-pub fn target_size(w: u32, h: u32) -> (u32, u32) {
+/// Size after a longest-side rule: never enlarged, aspect ratio kept, sides >= 1.
+pub fn fit_size(w: u32, h: u32, max: u32) -> (u32, u32) {
     let longest = w.max(h);
-    if longest <= MAX_SIDE {
+    if longest <= max {
         return (w, h);
     }
     let scale = |side: u32| -> u32 {
         if side == longest {
-            MAX_SIDE
+            max
         } else {
-            (((side as u64 * MAX_SIDE as u64) + longest as u64 / 2) / longest as u64).max(1) as u32
+            (((side as u64 * max as u64) + longest as u64 / 2) / longest as u64).max(1) as u32
         }
     };
     (scale(w), scale(h))
+}
+
+/// Size after the 320 px rule.
+pub fn target_size(w: u32, h: u32) -> (u32, u32) {
+    fit_size(w, h, MAX_SIDE)
 }
 
 /// On-disk cache of encoded results. Unreadable or missing entries are
@@ -192,6 +198,81 @@ pub fn bilevel_image(img: &DynamicImage) -> Bitmap {
 pub fn bilevel(src: &Path) -> Result<Bitmap, ImgError> {
     let bytes = read(src)?;
     Ok(bilevel_image(&decode(src, &bytes)?))
+}
+
+/// Longest side of a Drawing.
+pub const DRAWING_SIDE: u32 = 640;
+const FLAT_DIST: i32 = 24;
+const SHADE_DIST: i32 = 60;
+/// A new palette colour needs at least 1/400 (0.25%) of the pixels.
+const NEW_COLOUR_DIV: u64 = 400;
+const MAX_PALETTE: usize = 16;
+
+fn colour_dist(a: [u8; 3], b: [u8; 3]) -> i32 {
+    (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).sum()
+}
+
+/// Is this picture a Drawing (a few flat colours)? See `.kiro/specs/pictures/design.md`, "Detection".
+/// Returns the palette picture (shrunk to 640 px) or `None`.
+pub fn detect_drawing(img: &DynamicImage) -> Option<Drawing> {
+    let mut rgb = flatten(img);
+    let (tw, th) = fit_size(rgb.width(), rgb.height(), DRAWING_SIDE);
+    if (tw, th) != (rgb.width(), rgb.height()) {
+        rgb = image::imageops::resize(&rgb, tw, th, image::imageops::FilterType::Lanczos3);
+    }
+    let total = rgb.width() as u64 * rgb.height() as u64;
+    // histogram at 4 bits per channel; the colour of a bin is the mean of its pixels
+    let mut bins = vec![(0u64, [0u64; 3]); 4096];
+    for p in rgb.pixels() {
+        let b = &mut bins[((p[0] as usize >> 4) << 8) | ((p[1] as usize >> 4) << 4) | (p[2] as usize >> 4)];
+        b.0 += 1;
+        for i in 0..3 {
+            b.1[i] += p[i] as u64;
+        }
+    }
+    let mut cols: Vec<(u64, [u8; 3])> = bins
+        .iter()
+        .filter(|b| b.0 > 0)
+        .map(|b| (b.0, [(b.1[0] / b.0) as u8, (b.1[1] / b.0) as u8, (b.1[2] / b.0) as u8]))
+        .collect();
+    cols.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut flat = 0u64;
+    for (count, c) in cols {
+        let near = palette.iter().map(|&p| colour_dist(p, c)).min();
+        match near {
+            Some(d) if d <= FLAT_DIST => flat += count,
+            Some(d) if d <= SHADE_DIST => {}
+            _ => {
+                if count * NEW_COLOUR_DIV >= total && palette.len() < MAX_PALETTE {
+                    palette.push(c);
+                    flat += count;
+                }
+            }
+        }
+    }
+    if palette.len() < 2 || flat * 100 < 88 * total {
+        return None;
+    }
+    // nearest palette colour; distance to the paper counts 3, to an ink colour 2
+    let mut seen: std::collections::HashMap<[u8; 3], u8> = std::collections::HashMap::new();
+    let px: Vec<u8> = rgb
+        .pixels()
+        .map(|p| {
+            let c = [p[0], p[1], p[2]];
+            *seen.entry(c).or_insert_with(|| {
+                let mut best = (i32::MAX, 0u8);
+                for (i, &q) in palette.iter().enumerate() {
+                    let d = colour_dist(q, c) * if i == 0 { 3 } else { 2 };
+                    if d < best.0 {
+                        best = (d, i as u8);
+                    }
+                }
+                best.1
+            })
+        })
+        .collect();
+    Some(Drawing { w: rgb.width() as usize, h: rgb.height() as usize, palette, px })
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -485,5 +566,89 @@ mod tests {
         assert_eq!((bm.px[1 * 4 + 0], bm.px[3 * 4 + 3]), (1, 1));
         let blank = bilevel_image(&DynamicImage::ImageLuma8(image::GrayImage::from_pixel(7, 5, image::Luma([255]))));
         assert_eq!((blank.w, blank.h), (1, 5));
+    }
+
+    fn flat_picture(w: u32, h: u32) -> DynamicImage {
+        DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| {
+            if (20..60).contains(&x) && (10..30).contains(&y) {
+                image::Rgb([200, 30, 30])
+            } else if (x + y) % 11 == 0 {
+                image::Rgb([0, 0, 0])
+            } else {
+                image::Rgb([255, 255, 255])
+            }
+        }))
+    }
+
+    #[test]
+    fn img_drawing_flat_picture_is_a_drawing() {
+        let d = detect_drawing(&flat_picture(100, 80)).expect("a drawing");
+        assert_eq!((d.w, d.h), (100, 80));
+        assert_eq!(d.palette[0], [255, 255, 255]);
+        assert_eq!(d.palette.len(), 3);
+        assert_eq!(d.px[0], 2, "pixel (0,0) is on the (x+y)%11 line: black is the third most common colour");
+        assert_eq!(d.px[25 + 12 * 100], 1, "inside the red box");
+        assert_eq!(d.px[1], 0);
+    }
+
+    #[test]
+    fn img_drawing_is_shrunk_to_640() {
+        let d = detect_drawing(&flat_picture(1280, 640)).expect("a drawing");
+        assert_eq!((d.w, d.h), (640, 320));
+    }
+
+    #[test]
+    fn img_drawing_noise_and_one_colour_are_not_drawings() {
+        let noise = RgbImage::from_fn(64, 64, |x, y| {
+            let v = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503)).wrapping_mul(2246822519);
+            image::Rgb([(v >> 8) as u8, (v >> 16) as u8, (v >> 24) as u8])
+        });
+        assert!(detect_drawing(&DynamicImage::ImageRgb8(noise)).is_none());
+        let blank = RgbImage::from_pixel(64, 64, image::Rgb([255, 255, 255]));
+        assert!(detect_drawing(&DynamicImage::ImageRgb8(blank)).is_none());
+    }
+
+    #[test]
+    fn img_drawing_a_smooth_gradient_is_not_a_drawing() {
+        let g = RgbImage::from_fn(256, 64, |x, _| image::Rgb([x as u8, x as u8, 255 - x as u8]));
+        assert!(detect_drawing(&DynamicImage::ImageRgb8(g)).is_none());
+    }
+
+    #[test]
+    fn img_drawing_coder_round_trips_a_detected_picture() {
+        let d = detect_drawing(&flat_picture(100, 80)).unwrap();
+        assert_eq!(flopdy_codec::drawing::decode(&flopdy_codec::drawing::encode(std::slice::from_ref(&d))).unwrap(), vec![d]);
+    }
+
+    /// Real data: how many Figures of each Disk are Drawings? `-- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn img_drawing_real_count() {
+        use crate::ingest::{benchmark_books, ingest_with, DiskKind, Granularity, PictureKind};
+        use rayon::prelude::*;
+        let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/extracted"));
+        for (kind, name) in [(DiskKind::Science, "science"), (DiskKind::Maths, "maths")] {
+            let secs = ingest_with(root, &benchmark_books(kind), Granularity::Fine).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            let figs: Vec<_> = secs
+                .iter()
+                .flat_map(|s| &s.pictures)
+                .filter(|p| p.kind == PictureKind::Figure && seen.insert(p.key.clone()))
+                .collect();
+            let found: Vec<Option<Drawing>> = figs
+                .par_iter()
+                .map(|p| detect_drawing(&decode(&p.path, &read(&p.path).unwrap()).unwrap()))
+                .collect();
+            let ds: Vec<Drawing> = found.into_iter().flatten().collect();
+            let alone: usize = ds.iter().map(|d| flopdy_codec::drawing::encode(std::slice::from_ref(d)).len()).sum();
+            let t = std::time::Instant::now();
+            let joint = flopdy_codec::drawing::encode(&ds).len();
+            eprintln!(
+                "{name}: {} Figures, {} Drawings, {alone} B alone, {joint} B in one stream ({:?})",
+                figs.len(),
+                ds.len(),
+                t.elapsed()
+            );
+        }
     }
 }

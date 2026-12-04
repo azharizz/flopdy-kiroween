@@ -6,9 +6,9 @@ Do not touch `.kiro/agents/flopdy-builder.json` or its `.bak`, `reader/builtin.h
 
 ## Tasks
 
-- [ ] 1. Drawings
-  - [ ] 1.1 Tests first (`crates/codec/tests/drawing_props.rs`, names start `drawing_`): round trip, determinism, prefixes and garbage never panic, a repeated shape is cheaper the second time, `to_bmp` length. Then `crates/codec/src/drawing.rs` (`Drawing`, `encode`, `decode`, `DrawingDecoder`, `to_bmp`), and `BitmapDecoder` in `bitmap.rs` (the stream stays the same: existing bitmap tests stay green).
-  - [ ] 1.2 Detection in `img.rs` (`detect_drawing`), with unit tests (`img_drawing_`): a flat three-colour picture is a Drawing, noise is not, thresholds, mapping weights. Ignored real-data test that counts Drawings of the maths and science Figures.
+- [x] 1. Drawings
+  - [x] 1.1 Tests first (`crates/codec/tests/drawing_props.rs`, names start `drawing_`): round trip, determinism, prefixes and garbage never panic, a repeated shape is cheaper the second time, `to_bmp` length. Then `crates/codec/src/drawing.rs` (`Drawing`, `encode`, `decode`, `DrawingDecoder`, `to_bmp`), and `BitmapDecoder` in `bitmap.rs` (the stream stays the same: existing bitmap tests stay green).
+  - [x] 1.2 Detection in `img.rs` (`detect_drawing`), with unit tests (`img_drawing_`): a flat three-colour picture is a Drawing, noise is not, thresholds, mapping weights. Ignored real-data test that counts Drawings of the maths and science Figures.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy-codec drawing_ && TMPDIR=$PWD/target/tmp cargo test -p flopdy-codec bitmap && TMPDIR=$PWD/target/tmp cargo test -p flopdy img_drawing_` (more than 0 tests each)
 
 - [ ] 2. AVIF with shared headers

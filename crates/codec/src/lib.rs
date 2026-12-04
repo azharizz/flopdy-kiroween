@@ -18,6 +18,7 @@
 //! match model, second mixer and larger tables; FCM1 streams are not readable.
 
 pub mod bitmap;
+pub mod drawing;
 
 const MAGIC: &[u8; 4] = b"FCM2";
 /// Largest original length `decode` accepts (2^28 bytes).

@@ -137,7 +137,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
   - _Requirements: 13.1 to 13.5, 14.1 to 14.7, 1.4, 5.9, 11.8_
   - Verify: `git diff $(git rev-parse HEAD) -- docs/BENCHMARKS.md | grep '^-[^-]' | wc -l` prints 0 before the commit (nothing removed; HEAD is the commit before this task), and `shasum ../data/out-it2a/*.img ../data/out-it2a-again/*.img` shows equal pairs (repeat for 2b and 2c).
 
-- [ ] 14. Final check
+- [x] 14. Final check
   - Run `cargo build --workspace`, `cargo test --workspace` and, per module, `cargo test -p flopdy --release -- --ignored` (with `RAYON_NUM_THREADS=2`); confirm `git status` shows no change to `.kiro/agents/flopdy-builder.json` or its `.bak`, `reader/builtin.html` or the Iteration 1 section of `docs/BENCHMARKS.md`; add the final line to `docs/KIRO_LOG.md`.
   - _Requirements: 15.1, 15.4_
   - Verify: `TMPDIR=$PWD/target/tmp cargo build --workspace && TMPDIR=$PWD/target/tmp cargo test --workspace`

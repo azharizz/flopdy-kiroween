@@ -6,6 +6,9 @@
 //! pixels of all pictures, row by row, arithmetic coded. The model tables are
 //! never reset between pictures, so a shape learned once makes the next cheaper.
 //!
+//! Version 2 (Iteration 3, `3b` and `3c`; stream starts with the byte 2) keeps the near template and
+//! widens the *wide* one to 51 pixels hashed to 2^22 slots. Version 1 is unchanged.
+//!
 //! Model: two contexts from the pixels above and to the left (picture edge =
 //! paper): a *near* template of 16 pixels (direct index) and a *wide* template
 //! of 33 pixels (hashed to 2^20 slots). A small logistic mixer, weight set
@@ -26,15 +29,23 @@ pub struct Bitmap {
     pub px: Vec<u8>,
 }
 
-const PAD_X: usize = 8;
-const PAD_Y: usize = 3;
+const PAD_X: usize = 10;
+const PAD_Y: usize = 4;
 const WIDE_BITS: u32 = 20;
+const WIDE_BITS_V2: u32 = 22;
+/// Version byte that starts a version 2 stream.
+pub const V2: u8 = 2;
+/// Version 2 ring around the near template: (row above, from dx, to dx).
+const RING_V2: [(usize, isize, isize); 7] =
+    [(4, -3, 3), (3, -3, 3), (2, -7, -5), (2, 5, 7), (1, -9, -4), (1, 4, 7), (0, -9, -5)];
 const LIMIT: u32 = 255;
 
 struct PixModel {
     stretch: Vec<i16>,
     near: Vec<u32>,
     wide: Vec<u32>,
+    v2: bool,
+    wide_bits: u32,
     weights: Vec<i32>,
     // state of the pixel being coded
     ni: usize,
@@ -48,11 +59,14 @@ struct PixModel {
 const INIT: u32 = (1 << 21) << 10;
 
 impl PixModel {
-    fn new() -> Self {
+    fn new(v2: bool) -> Self {
+        let wide_bits = if v2 { WIDE_BITS_V2 } else { WIDE_BITS };
         PixModel {
             stretch: stretch_table(),
             near: vec![INIT; 1 << 16],
-            wide: vec![INIT; 1 << WIDE_BITS],
+            wide: vec![INIT; 1 << wide_bits],
+            v2,
+            wide_bits,
             weights: vec![(1 << 16) / 2; 256 * 3],
             ni: 0,
             wi: 0,
@@ -82,8 +96,19 @@ impl PixModel {
                 k += 1;
             }
         }
+        if self.v2 {
+            // near template first (16 bits), then the ring
+            w = n as u64;
+            k = 16;
+            for &(dy, lo, hi) in RING_V2.iter() {
+                for dx in lo..=hi {
+                    w |= (g(dy, dx) as u64) << k;
+                    k += 1;
+                }
+            }
+        }
         self.ni = n as usize;
-        self.wi = (hash(w as u32, (w >> 32) as u32 ^ 0x5bd1) >> (32 - WIDE_BITS)) as usize;
+        self.wi = (hash(w as u32, (w >> 32) as u32 ^ 0x5bd1) >> (32 - self.wide_bits)) as usize;
         let pn = (self.near[self.ni] >> 20).clamp(1, 4095) as usize;
         let pw_ = (self.wide[self.wi] >> 20).clamp(1, 4095) as usize;
         self.inputs = [self.stretch[pn] as i32, self.stretch[pw_] as i32, 256];
@@ -117,14 +142,26 @@ fn padded(w: usize, h: usize) -> (Vec<u8>, usize) {
 
 /// Codes all pictures in one stream. Every picture must be 1..=4096 per side.
 pub fn encode(pics: &[Bitmap]) -> Vec<u8> {
+    encode_with(pics, false)
+}
+
+/// Version 2 stream (byte 2, then the version 1 header, a wider model). Same limits.
+pub fn encode_v2(pics: &[Bitmap]) -> Vec<u8> {
+    encode_with(pics, true)
+}
+
+fn encode_with(pics: &[Bitmap], v2: bool) -> Vec<u8> {
     let mut out = Vec::new();
+    if v2 {
+        out.push(V2);
+    }
     put_varint(&mut out, pics.len());
     for p in pics {
         debug_assert!((1..=MAX_SIDE).contains(&p.w) && (1..=MAX_SIDE).contains(&p.h));
         put_varint(&mut out, p.w);
         put_varint(&mut out, p.h);
     }
-    let mut m = PixModel::new();
+    let mut m = PixModel::new(v2);
     let mut enc = Encoder::new(out);
     for p in pics {
         let (mut buf, pw) = padded(p.w, p.h);
@@ -153,6 +190,18 @@ pub struct BitmapDecoder<'a> {
 impl<'a> BitmapDecoder<'a> {
     /// Reads the header and checks every size against the limits before it allocates.
     pub fn new(data: &'a [u8]) -> Result<Self, CodecError> {
+        Self::open(data, false)
+    }
+
+    /// A version 2 stream (made by [`encode_v2`]).
+    pub fn new_v2(data: &'a [u8]) -> Result<Self, CodecError> {
+        if data.first() != Some(&V2) {
+            return Err(CodecError::BadBitmap);
+        }
+        Self::open(&data[1..], true)
+    }
+
+    fn open(data: &'a [u8], v2: bool) -> Result<Self, CodecError> {
         let (n, mut at) = get_varint(data).ok_or(CodecError::BadBitmap)?;
         if n > data.len() / 2 {
             return Err(CodecError::BadBitmap);
@@ -173,7 +222,7 @@ impl<'a> BitmapDecoder<'a> {
             }
             sizes.push((w, h));
         }
-        Ok(BitmapDecoder { m: PixModel::new(), dec: Decoder::new(&data[at..]), sizes, next: 0 })
+        Ok(BitmapDecoder { m: PixModel::new(v2), dec: Decoder::new(&data[at..]), sizes, next: 0 })
     }
 
     pub fn len(&self) -> usize {
@@ -210,7 +259,15 @@ impl<'a> BitmapDecoder<'a> {
 /// Decodes a stream made by [`encode`]. Never panics; checks every size
 /// against the limits before it allocates.
 pub fn decode(data: &[u8]) -> Result<Vec<Bitmap>, CodecError> {
-    let mut d = BitmapDecoder::new(data)?;
+    all(BitmapDecoder::new(data)?)
+}
+
+/// Decodes a version 2 stream.
+pub fn decode_v2(data: &[u8]) -> Result<Vec<Bitmap>, CodecError> {
+    all(BitmapDecoder::new_v2(data)?)
+}
+
+fn all(mut d: BitmapDecoder) -> Result<Vec<Bitmap>, CodecError> {
     let mut pics = Vec::with_capacity(d.len());
     while let Some(b) = d.next_bitmap()? {
         pics.push(b);

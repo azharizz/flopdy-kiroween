@@ -1,6 +1,6 @@
 //! Bitmap_Stream properties (self-opening-disk design.md, Property 7).
 
-use flopdy_codec::bitmap::{decode, decode_to_bmp_table, encode, to_bmp, Bitmap};
+use flopdy_codec::bitmap::{decode, decode_to_bmp_table, decode_v2, encode, encode_v2, to_bmp, Bitmap};
 use proptest::prelude::*;
 
 fn arb_bitmap() -> impl Strategy<Value = Bitmap> {
@@ -91,4 +91,32 @@ fn bitmap_repeated_shape_costs_less() {
     let one = encode(&[drawn(30, 20)]).len();
     let two = encode(&[drawn(30, 20), drawn(30, 20)]).len();
     assert!(two - one < one / 2, "first {one}, both {two}");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(40))]
+
+    // Feature: pictures, Property 2: Bitmap_Stream version 2 round trip and rejection
+    #[test]
+    fn bitmap_v2_round_trip_and_prefixes(l in prop::collection::vec(arb_bitmap(), 0..5)) {
+        let e = encode_v2(&l);
+        prop_assert_eq!(e[0], 2);
+        prop_assert_eq!(&decode_v2(&e).unwrap(), &l);
+        prop_assert_eq!(encode_v2(&l), e.clone());
+        for n in 0..e.len() {
+            let _ = decode_v2(&e[..n]);
+        }
+        // a version 1 stream is not a version 2 stream, and the version 1 coder still round-trips
+        prop_assert_eq!(&decode(&encode(&l)).unwrap(), &l);
+    }
+}
+
+#[test]
+fn bitmap_v2_needs_its_version_byte() {
+    let l = vec![drawn(30, 20)];
+    let mut e = encode_v2(&l);
+    e[0] = 1;
+    assert!(decode_v2(&e).is_err());
+    assert!(decode_v2(&[]).is_err());
+    assert!(decode_v2(&encode(&l)).is_err());
 }

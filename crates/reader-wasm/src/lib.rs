@@ -90,14 +90,14 @@ fn give_item(r: Result<Option<Vec<u8>>, CodecError>, out_len: *mut usize) -> *mu
     }
 }
 
-/// Starts the Bitmap_Stream at `ptr`. Returns the number of pictures, or minus the error code.
+/// Starts a version 2 Bitmap_Stream (`3b`) at `ptr`. Returns the number of pictures, or minus the error code.
 ///
 /// # Safety
 /// `ptr` must point to `len` readable bytes that stay allocated until the stream is done.
 #[no_mangle]
 pub unsafe extern "C" fn bitmaps_begin(ptr: *const u8, len: usize) -> i32 {
     let input: &'static [u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) };
-    match BitmapDecoder::new(input) {
+    match BitmapDecoder::new_v2(input) {
         Ok(d) => {
             let n = d.len() as i32;
             *std::ptr::addr_of_mut!(BITMAPS) = Some(d);
@@ -260,7 +260,7 @@ mod tests {
         ];
         let enc: &'static [u8] = Box::leak(flopdy_codec::drawing::encode(&ds).into_boxed_slice());
         let bm = bitmaps();
-        let benc: &'static [u8] = Box::leak(flopdy_codec::bitmap::encode(&bm).into_boxed_slice());
+        let benc: &'static [u8] = Box::leak(flopdy_codec::bitmap::encode_v2(&bm).into_boxed_slice());
         unsafe {
             let mut n = 0usize;
             assert_eq!(drawings_begin(enc.as_ptr(), enc.len()), 2);

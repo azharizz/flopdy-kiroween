@@ -67,7 +67,12 @@ pub fn convert(data: &[u8], open_template: &str, open3_template: &str) -> Result
         return Err(ReadError::NotDataFlp);
     }
     let stream = flopdy_codec::decode(&p.text).map_err(ReadError::Text)?;
-    let bitmaps = flopdy_codec::bitmap::decode(&p.bits).map_err(ReadError::Bitmaps)?;
+    let bitmaps = if p.mode == Mode::Pictures {
+        flopdy_codec::bitmap::decode_v2(&p.bits)
+    } else {
+        flopdy_codec::bitmap::decode(&p.bits)
+    }
+    .map_err(ReadError::Bitmaps)?;
     let mut gz = Vec::new();
     let quick = zopfli::Options { iteration_count: std::num::NonZeroU64::new(1).expect("one"), ..Default::default() };
     zopfli::compress(quick, zopfli::Format::Gzip, &stream[..], &mut gz).expect("writing to a Vec cannot fail");
@@ -268,7 +273,7 @@ mod tests {
             mode: Mode::Pictures,
             wasm: vec![],
             text: flopdy_codec::encode(&stream),
-            bits: flopdy_codec::bitmap::encode(&[]),
+            bits: flopdy_codec::bitmap::encode_v2(&[]),
             drawings: flopdy_codec::drawing::encode(std::slice::from_ref(&d)),
             headers: flopdy_codec::encode(&img::header_stream(&[&avif[..h]])),
             figures: vec![vec![], avif[h..].to_vec()],

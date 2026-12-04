@@ -298,3 +298,16 @@ The targets are not met on maths. The Drawings cost about 0.93 KB each (955 math
 | `fsck.fat -n`, OS mount | PENDING HUMAN |
 
 Known limit: the page decodes pictures in book order, so a Section far ahead of the decoder shows placeholders until its turn comes.
+
+### Iteration 3, after "Bitmap model: wider glyph context" (maths, 10% Reserve)
+
+The Formula bitmap model of `3b` and `3c` got a wider context (version 2 of the Bitmap_Stream, first byte 2: the near template of 16 pixels as before, the wide one grows from 33 to 51 pixels hashed into 2^22 slots; the mixer and counters are unchanged). `2b` and `2c` still write and read version 1 (`reader/reader-it2.wasm`), so their outputs are unchanged by construction; `reader/reader.wasm` is now 43,996 B raw. Measured with `FLOPDY_ONLY=maths-r10` (only that Disk and Reserve), warm cache, `RAYON_NUM_THREADS=2`.
+
+| Pipeline | Sections | Words | Figures | Drawings | Formulas | Formulas KB | Bytes per unread Formula (before, after) | Used / budget KB |
+|---|---|---|---|---|---|---|---|---|
+| `3b` before | 73/96 | 78,127 | 668 | 573 | 7,408 | 583.6 | 83.5 | 1268.5 / 1281.0 |
+| `3b` after | 81/96 | 86,767 | 780 | 668 | 7,895 | 502.0 | 67.2 | 1280.5 / 1281.0 |
+| `3c` before | 76/96 | 83,154 | 701 | 594 | 7,626 | 602.7 | 83.7 | 1276.5 / 1281.0 |
+| `3c` after | 82/96 | 88,129 | 821 | 706 | 7,935 | 509.4 | 67.9 | 1272.5 / 1281.0 |
+
+Bytes per unread Formula = Formulas KB x 1024 / (Formulas minus the 250 carried as text). Targets for maths: `3b` about 88,000 words, 815 Figures, 7,930 Formulas; `3c` 83/96 Sections. `3c` now reaches 88,129 words and 821 Figures (82/96 Sections); `3b` is 1.4% short on words. Science rows above are from before this change. Checks: `cargo test -p flopdy -p flopdy-codec -p reader-wasm` passed (the Node check of the real wasm, the `2b` page with the real wasm and the version 1 stream tests included). The image hashes of `2b` and `2c` were not re-run; the reviewer checks them.

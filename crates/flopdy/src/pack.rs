@@ -489,7 +489,7 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
         (Vec::new(), pic_order.iter().map(|k| memo.pngs[*k].clone()).collect())
     } else {
         let list: Vec<Bitmap> = pic_order.iter().map(|k| memo.bits[*k].clone()).collect();
-        (bitmap::encode(&list), Vec::new())
+        (if kind.pictures() { bitmap::encode_v2(&list) } else { bitmap::encode(&list) }, Vec::new())
     };
     let (mut figures, mut drawn, mut heads): (Vec<Vec<u8>>, Vec<drawing::Drawing>, Vec<&[u8]>) = (Vec::new(), Vec::new(), Vec::new());
     for k in &fig_order {
@@ -1245,7 +1245,7 @@ mod tests {
             let file = if f.is_empty() { drawing::to_bmp(&drawn.next().unwrap()) } else { [heads.next().unwrap(), f.clone()].concat() };
             std::fs::write(dir.join(format!("F{i}")), file).unwrap();
         }
-        for (i, b) in bitmap::decode(&parts.bits).unwrap().iter().enumerate() {
+        for (i, b) in bitmap::decode_v2(&parts.bits).unwrap().iter().enumerate() {
             std::fs::write(dir.join(format!("P{i}")), bitmap::to_bmp(b)).unwrap();
         }
         let html = dir.join("page.html");

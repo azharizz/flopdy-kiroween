@@ -207,6 +207,10 @@ fn run_disk(
     for (tag, reserve, budget) in
         [("r10", "10% Reserve held back", BUDGET_R10), ("r00", "0% (whole disk)", BUDGET_R00)]
     {
+        // FLOPDY_ONLY=maths-r10 runs only the matching Disk and Reserve (a quicker re-measure)
+        if std::env::var("FLOPDY_ONLY").is_ok_and(|o| !format!("{name}-{tag}").contains(&o)) {
+            continue;
+        }
         let p = pack::run(pipeline, &sections, enc, assets, Budget { clusters: budget })
             .map_err(|e| e.to_string())?;
         let (img, _) = fat::write_image(&p.files).map_err(|e| e.to_string())?;

@@ -37,11 +37,11 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
     - _Requirements: 6.1 to 6.4_
   - Verify: `cargo test -p flopdy formula_cache`
 
-- [ ] 5. Ingester
-  - [ ] 5.1 Tests first: fixture ePub tree in `crates/flopdy/tests/fixtures/`; spine order, skipped items, h1/h2 split, markers, counts, classification (property 7), determinism, missing book, missing picture.
+- [x] 5. Ingester
+  - [x] 5.1 Tests first: fixture ePub tree in `crates/flopdy/tests/fixtures/`; spine order, skipped items, h1/h2 split, markers, counts, classification (property 7), determinism, missing book, missing picture.
     - _Requirements: 4.1 to 4.9_
-  - [ ] 5.2 Implement `ingest.rs` with `scraper` and `roxmltree`.
-  - [ ] 5.3 Ignored real-data test over the four books (non-zero Sections, no error).
+  - [x] 5.2 Implement `ingest.rs` with `scraper` and `roxmltree`.
+  - [x] 5.3 Ignored real-data test over the four books (non-zero Sections, no error).
   - Verify: `cargo test -p flopdy ingest && cargo test -p flopdy ingest -- --ignored`
 
 - [ ] 6. Image_Encoder

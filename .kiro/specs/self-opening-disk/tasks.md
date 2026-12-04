@@ -49,7 +49,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 5.1, 5.6, 5.8_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy container && TMPDIR=$PWD/target/tmp cargo test -p flopdy page && sh scripts/browser-smoke.sh` (more than 0 tests each)
 
-- [ ] 4. Fine_Split in the Ingester
+- [x] 4. Fine_Split in the Ingester
   - [ ] 4.0 Before coding: an ignored survey test prints, per chapter of both Disks, the number of direct child `div.section` and the predicted totals (Fine_Sections per Disk under the rules of Requirement 2). Record the numbers in `design.md`, "Implementation notes". Note the interaction with `Walk::is_chapter` (a sub-section with its own `h1` is already a chapter in the baseline).
     - _Requirements: 2.2 to 2.5, 2.9_
   - [ ] 4.1 Tests first: fixture chapters (three sub-sections with text between, one sub-section, none, no chapter div, a `h3` title, a picture in intro text); Property 6; `Chapter` output equal to the current output on the whole fixture tree. Function names start with `ingest_`.

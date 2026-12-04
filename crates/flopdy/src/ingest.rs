@@ -13,6 +13,13 @@
 //!    first Section. A document with no such div is a single Section. The
 //!    title is the first non-empty `h1` or `h2` of the Section, else the file
 //!    stem. A Section with no text and no pictures is dropped.
+//!    Under `Granularity::Fine` (Iteration 2) a chapter (or, for a document with
+//!    no chapter div, its `body`) with two or more direct child
+//!    `div.section` is cut further: each such child is a Section, and the
+//!    content before the first, between two, and after the last is a Section
+//!    of its own when it has text or pictures. The title is then the first
+//!    non-empty `h1`, `h2` or `h3`. Joined with a blank line, the Fine
+//!    Sections equal the chapter.
 //! 3. Text: skip `head`, `script`, `style`, `nav`; blank line (`\n\n`) between
 //!    blocks; whitespace runs collapse to one space.
 //! 4. Every resolvable `<img>` leaves the marker U+FFFC in the text, in order.
@@ -106,15 +113,28 @@ pub fn classify(class_attr: Option<&str>, src: &str) -> PictureKind {
     }
 }
 
+/// How finely a chapter is cut into Sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Granularity {
+    /// One Section per chapter (Iteration 1, the baseline).
+    Chapter,
+    /// Sub-sections of a chapter are Sections of their own.
+    Fine,
+}
+
 /// Reads the books in the given order and returns all Sections, ids 0..n.
 pub fn ingest(extracted: &Path, books: &[Book]) -> Result<Vec<Section>, IngestError> {
+    ingest_with(extracted, books, Granularity::Chapter)
+}
+
+pub fn ingest_with(extracted: &Path, books: &[Book], g: Granularity) -> Result<Vec<Section>, IngestError> {
     let mut all = Vec::new();
     for book in books {
         let dir = extracted.join(book.dir);
         if !dir.is_dir() {
             return Err(IngestError::MissingBook(dir));
         }
-        ingest_book(extracted, book, &mut all)?;
+        ingest_book(extracted, book, g, &mut all)?;
     }
     for (i, s) in all.iter_mut().enumerate() {
         s.id = i;
@@ -160,7 +180,7 @@ fn spine_items(opf_path: &Path) -> Result<Vec<SpineItem>, IngestError> {
     Ok(out)
 }
 
-fn ingest_book(extracted: &Path, book: &Book, out: &mut Vec<Section>) -> Result<(), IngestError> {
+fn ingest_book(extracted: &Path, book: &Book, g: Granularity, out: &mut Vec<Section>) -> Result<(), IngestError> {
     let ops = extracted.join(book.dir).join("OPS");
     let mut opfs: Vec<PathBuf> = std::fs::read_dir(&ops)
         .map_err(|e| io_err(&ops, e))?
@@ -176,7 +196,7 @@ fn ingest_book(extracted: &Path, book: &Book, out: &mut Vec<Section>) -> Result<
         let file = ops.join(&item.href);
         let html = std::fs::read_to_string(&file).map_err(|e| io_err(&file, e))?;
         let rel_in_book = Path::new("OPS").join(&item.href);
-        ingest_file(extracted, book, &rel_in_book, &html, out)?;
+        ingest_file(extracted, book, g, &rel_in_book, &html, out)?;
     }
     Ok(())
 }
@@ -185,6 +205,7 @@ fn ingest_book(extracted: &Path, book: &Book, out: &mut Vec<Section>) -> Result<
 struct Walk<'a> {
     extracted: &'a Path,
     book: &'a Book,
+    fine: bool,
     file_rel: &'a Path,
     file_stem: String,
     sections: Vec<Section>,
@@ -288,10 +309,14 @@ impl Walk<'_> {
                 }
                 self.chapter_open = true;
                 self.flush_block();
-                self.children(el);
+                if self.fine {
+                    self.fine_children(el);
+                } else {
+                    self.children(el);
+                }
                 self.flush_block();
             }
-            "h1" | "h2" => {
+            "h1" | "h2" | "h3" if name != "h3" || self.fine => {
                 self.flush_block();
                 let before = self.blocks.len();
                 self.children(el);
@@ -313,6 +338,36 @@ impl Walk<'_> {
             }
             _ => self.children(el),
         }
+    }
+
+    fn is_sub_section(el: ElementRef<'_>) -> bool {
+        el.value().name() == "div"
+            && el.value().attr("class").is_some_and(|c| c.split_whitespace().any(|t| t == "section"))
+    }
+
+    /// Fine_Split of a chapter container: with two or more direct `div.section`
+    /// children each is a Section, and the runs between them are Sections too.
+    fn fine_children(&mut self, container: ElementRef<'_>) {
+        let subs = container.children().filter_map(ElementRef::wrap).filter(|e| Self::is_sub_section(*e)).count();
+        if subs < 2 {
+            self.children(container);
+            return;
+        }
+        for child in container.children() {
+            if let Some(e) = ElementRef::wrap(child) {
+                if Self::is_sub_section(e) {
+                    self.finish_section();
+                    self.flush_block();
+                    self.children(e);
+                    self.finish_section();
+                } else {
+                    self.element(e);
+                }
+            } else if let Some(t) = child.value().as_text() {
+                self.cur.push_str(t);
+            }
+        }
+        self.finish_section();
     }
 
     fn children(&mut self, el: ElementRef<'_>) {
@@ -382,6 +437,7 @@ pub fn expand_self_closing(html: &str) -> String {
 fn ingest_file(
     extracted: &Path,
     book: &Book,
+    g: Granularity,
     file_rel: &Path,
     html: &str,
     out: &mut Vec<Section>,
@@ -396,6 +452,7 @@ fn ingest_file(
     let mut w = Walk {
         extracted,
         book,
+        fine: g == Granularity::Fine,
         file_rel,
         file_stem: stem,
         sections: Vec::new(),
@@ -406,7 +463,12 @@ fn ingest_file(
         chapter_open: false,
         error: None,
     };
-    w.element(doc.root_element());
+    let has_chapter = doc.root_element().descendants().filter_map(ElementRef::wrap).any(Walk::is_chapter);
+    let body = doc.root_element().descendants().filter_map(ElementRef::wrap).find(|e| e.value().name() == "body");
+    match body {
+        Some(body) if w.fine && !has_chapter => w.fine_children(body),
+        _ => w.element(doc.root_element()),
+    }
     if let Some(e) = w.error.take() {
         return Err(e);
     }
@@ -613,6 +675,187 @@ mod tests {
         let s = ingest(t.path(), &[BOOK]).unwrap();
         assert_eq!(s.len(), 3, "two.html stays one Section");
         assert_eq!(s[2].title, "Only h2");
+    }
+
+    fn fine_fixture(one: &str) -> tempfile::TempDir {
+        let t = fixture();
+        write(&t.path().join("BookA/OPS/xhtml/b/one.xhtml"), one);
+        write(&t.path().join("BookA/OPS/xhtml/b/two.html"), "<html><body></body></html>");
+        t
+    }
+
+    fn fine(t: &tempfile::TempDir) -> Vec<Section> {
+        ingest_with(t.path(), &[BOOK], Granularity::Fine).unwrap()
+    }
+
+    #[test]
+    fn ingest_fine_three_sub_sections_with_text_between() {
+        let html = r#"<html><body><div class="section"><h1>Chap</h1><p>Intro <img src="images/f1.jpg"/> text.</p>
+<div class="section"><h2>Sub A</h2><p>Alpha</p></div><p>Between one</p>
+<div class="section"><h3>Sub B</h3><p>Beta</p></div>
+<div class="section"><p>Sub C has no heading</p></div><p>After last</p></div></body></html>"#;
+        let t = fine_fixture(html);
+        let s = fine(&t);
+        let m = MARKER;
+        let got: Vec<(&str, String)> = s.iter().map(|x| (x.title.as_str(), x.text.clone())).collect();
+        assert_eq!(got, vec![
+            ("Chap", format!("Chap\n\nIntro {m} text.")),
+            ("Sub A", "Sub A\n\nAlpha".to_string()),
+            ("one", "Between one".to_string()),
+            ("Sub B", "Sub B\n\nBeta".to_string()),
+            ("one", "Sub C has no heading".to_string()),
+            ("one", "After last".to_string()),
+        ]);
+        assert_eq!(s[0].pictures.len(), 1);
+        assert!(s[1..].iter().all(|x| x.pictures.is_empty()));
+        assert_eq!(s.iter().map(|x| x.id).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4, 5]);
+        // Chapter granularity: one Section, with the old title rule (h3 is not a title)
+        let c = ingest(t.path(), &[BOOK]).unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].title, "Chap");
+        let joined: Vec<&str> = s.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(joined.join("\n\n"), c[0].text);
+    }
+
+    #[test]
+    fn ingest_fine_one_or_no_sub_section_stays_whole() {
+        let one = r#"<html><body><div class="section"><h1>Chap</h1><p>a</p><div class="section"><h2>Only</h2><p>b</p></div></div></body></html>"#;
+        let t = fine_fixture(one);
+        assert_eq!(fine(&t).len(), 1);
+        let none = r#"<html><body><div class="section"><h1>Chap</h1><p>a</p></div></body></html>"#;
+        let t = fine_fixture(none);
+        assert_eq!(fine(&t).len(), 1);
+    }
+
+    #[test]
+    fn ingest_fine_without_chapter_div_splits_the_body() {
+        let html = r#"<html><body><p>Lead</p><div class="section"><h2>One</h2><p>a</p></div>
+<div class="section"><h2>Two</h2><p>b</p></div></body></html>"#;
+        let t = fine_fixture(html);
+        let s = fine(&t);
+        assert_eq!(s.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), vec!["one", "One", "Two"]);
+        assert_eq!(ingest(t.path(), &[BOOK]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ingest_fine_h3_is_a_title_only_under_fine() {
+        let html = r#"<html><body><div class="section"><h3>Three</h3><p>x</p></div><div class="section"><p>y</p></div></body></html>"#;
+        let t = fine_fixture(html);
+        assert_eq!(fine(&t)[0].title, "Three");
+        assert_eq!(ingest(t.path(), &[BOOK]).unwrap()[0].title, "one");
+    }
+
+    #[test]
+    fn ingest_chapter_output_does_not_change() {
+        let t = fixture();
+        assert_eq!(ingest(t.path(), &[BOOK]).unwrap(), ingest_with(t.path(), &[BOOK], Granularity::Chapter).unwrap());
+        // the pre-existing fixture has one sub-section per chapter: Fine keeps it whole
+        let f = ingest_with(t.path(), &[BOOK], Granularity::Fine).unwrap();
+        assert_eq!(f.iter().map(|x| x.text.clone()).collect::<Vec<_>>(), ingest(t.path(), &[BOOK]).unwrap().iter().map(|x| x.text.clone()).collect::<Vec<_>>());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        // Feature: self-opening-disk, Property 6: Fine_Split loses nothing
+        #[test]
+        fn ingest_fine_loses_nothing(
+            subs in prop::collection::vec(("[a-z]{1,6}", any::<bool>()), 0..5),
+            gaps in prop::collection::vec(prop::option::of(("[a-z]{1,6}", any::<bool>())), 6),
+        ) {
+            let pic = |with: bool| if with { r#"<img src="images/f1.jpg"/>"# } else { "" };
+            let gap = |i: usize| gaps[i].as_ref().map(|(t, p)| format!("<p>g{t}{}</p>", pic(*p))).unwrap_or_default();
+            let mut body = format!("<h1>Chap</h1>{}", gap(0));
+            for (i, (t, p)) in subs.iter().enumerate() {
+                body += &format!(r#"<div class="section"><h2>Sub {i}</h2><p>s{t}{}</p></div>{}"#, pic(*p), gap(i + 1));
+            }
+            let html = format!(r#"<html><body><div class="section">{body}</div></body></html>"#);
+            let t = fine_fixture(&html);
+            let chapter = ingest(t.path(), &[BOOK]).unwrap();
+            let f = fine(&t);
+            prop_assert_eq!(chapter.len(), 1);
+            let joined: Vec<&str> = f.iter().map(|x| x.text.as_str()).collect();
+            prop_assert_eq!(joined.join("\n\n"), chapter[0].text.clone());
+            let keys = |v: &[Section]| v.iter().flat_map(|x| x.pictures.iter().map(|p| p.key.clone())).collect::<Vec<_>>();
+            prop_assert_eq!(keys(&f), keys(&chapter));
+            prop_assert!(f.iter().all(|x| x.text.matches(MARKER).count() == x.pictures.len()));
+            if subs.len() < 2 {
+                prop_assert_eq!(f.len(), 1);
+            }
+            prop_assert_eq!(f.iter().map(|x| x.words).sum::<usize>(), chapter[0].words);
+        }
+    }
+
+    /// Real data, task 4.3: Fine_Section counts and the join check. `-- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn ingest_real_fine_counts() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/extracted"));
+        for (disk, chapters) in [(DiskKind::Science, 55), (DiskKind::Maths, 96)] {
+            let books = benchmark_books(disk);
+            let c = ingest(dir, &books).unwrap();
+            let f = ingest_with(dir, &books, Granularity::Fine).unwrap();
+            eprintln!("{disk:?}: {} chapters, {} Fine_Sections", c.len(), f.len());
+            assert_eq!(c.len(), chapters);
+            // every Fine_Section belongs to one chapter, in order: re-join greedily
+            let (mut i, mut ok) = (0usize, true);
+            for ch in &c {
+                let mut parts = Vec::new();
+                let mut text = String::new();
+                while i < f.len() && text.len() < ch.text.len() {
+                    parts.push(f[i].text.as_str());
+                    text = parts.join("\n\n");
+                    i += 1;
+                }
+                ok &= text == ch.text;
+            }
+            assert!(ok && i == f.len(), "joined Fine_Sections differ from the chapters");
+            assert_eq!(f.iter().map(|x| x.words).sum::<usize>(), c.iter().map(|x| x.words).sum::<usize>());
+            assert_eq!(f.iter().map(|x| x.pictures.len()).sum::<usize>(), c.iter().map(|x| x.pictures.len()).sum::<usize>());
+        }
+    }
+
+    /// Task 4.0 survey, before the Fine_Split was written: per chapter container,
+    /// the number of direct child `div.section`, and the predicted Fine totals.
+    /// Prints only. Run with `-- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn ingest_survey_fine_counts() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/extracted"));
+        let is_sub = |e: &ElementRef| {
+            e.value().name() == "div" && e.value().attr("class").is_some_and(|c| c.split_whitespace().any(|t| t == "section"))
+        };
+        for disk in [DiskKind::Science, DiskKind::Maths] {
+            let (mut chapters, mut kept_whole, mut subs_total, mut split, mut h1_subs) = (0usize, 0usize, 0usize, 0usize, 0usize);
+            let mut hist = std::collections::BTreeMap::new();
+            for book in benchmark_books(disk) {
+                let ops = dir.join(book.dir).join("OPS");
+                let mut opfs: Vec<PathBuf> = fs::read_dir(&ops).unwrap().filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().is_some_and(|x| x == "opf")).collect();
+                opfs.sort();
+                for item in spine_items(&opfs[0]).unwrap() {
+                    let html = fs::read_to_string(ops.join(&item.href)).unwrap();
+                    let doc = Html::parse_document(&expand_self_closing(&html));
+                    let mut containers: Vec<ElementRef> = doc.root_element().descendants().filter_map(ElementRef::wrap)
+                        .filter(|e| Walk::is_chapter(*e)).collect();
+                    if containers.is_empty() {
+                        containers.extend(doc.root_element().descendants().filter_map(ElementRef::wrap).find(|e| e.value().name() == "body"));
+                    }
+                    for c in containers {
+                        let n = c.children().filter_map(ElementRef::wrap).filter(|e| is_sub(e)).count();
+                        h1_subs += c.children().filter_map(ElementRef::wrap).filter(|e| is_sub(e) && Walk::is_chapter(*e)).count();
+                        chapters += 1;
+                        *hist.entry(n).or_insert(0usize) += 1;
+                        if n >= 2 { split += 1; subs_total += n } else { kept_whole += 1 }
+                        eprintln!("{disk:?} | {} | {} | {n} sub-sections", book.name, item.href);
+                    }
+                }
+            }
+            eprintln!("{disk:?}: {h1_subs} direct sub-sections have their own h1");
+            eprintln!("{disk:?}: {chapters} containers, {kept_whole} stay whole (0 or 1 sub-section), {split} split into {subs_total} sub-sections");
+            eprintln!("{disk:?}: predicted Fine_Sections {} to {} (sub-sections, plus the intro and the text between them when they hold text); histogram {hist:?}",
+                kept_whole + subs_total, kept_whole + 2 * subs_total + split);
+        }
     }
 
     /// Real data: one Section per chapter. Run with `-- --ignored`.

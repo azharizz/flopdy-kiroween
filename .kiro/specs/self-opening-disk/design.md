@@ -535,7 +535,16 @@ The user ruled on the review before the build. `requirements.md` was not yet app
 
 #### Fine_Split survey (task 4.0)
 
-(To be filled by task 4.0.)
+Survey run before the Fine_Split code (`ingest_survey_fine_counts`, ignored test, prints per chapter container the number of direct child `div.section`):
+
+| Disk | Containers (chapters) | with 0 sub-sections | with 1 | with 2 | with 3 | with 4 |
+|---|---|---|---|---|---|---|
+| Science (Gr6, Gr5, Gr4) | 55 | 0 | 12 | 25 | 16 | 2 |
+| Maths (Gr10) | 96 | 0 | 96 | 0 | 0 | 0 |
+
+Prediction under the rules of Requirement 2: Maths stays at **96** Sections (every chapter has exactly one direct sub-section, so none is split; this matches the prototype's 96). Science: 12 chapters stay whole; 43 are split into 106 sub-sections, plus one intro Section per split chapter (the `h1` text) and any text between sub-sections: between **161 and about 169** (the prototype had 169); the hard bounds are 118 (sub-sections only) and 267.
+
+Consequence for the targets: the maths Disk gains nothing from the Fine_Split, so a Prefix_Search on maths still stops at a chapter boundary. A target such as "2b maths about 50,000 Words" is then reached only through the cheaper Formulas, not through finer Sections. `Walk::is_chapter` needs an `h1` child, so a sub-section with its own `h1` would already be a chapter in the baseline; the survey found the sub-sections use `h2`, so the two rules do not meet.
 
 #### Implementation notes: task 3
 
@@ -543,3 +552,5 @@ The user ruled on the review before the build. `requirements.md` was not yet app
 - `page::unescape` returns the code points the script sees (`Vec<u32>`), and `page::chars_to_bytes` is the Reader's inverse mapping (requirement 5.6); two steps, so the windows-1252 table is under test.
 - `build_page` removes the marker comments (`/*@CARRIED*/`, `/*@MATH*/`, `/*@END*/`) from every page, with the Carried_Block body only for `2b`; it also requires `<meta charset=windows-1252>` in the first 1,000 template bytes. `build_page_with_key` exists for tests that need a fixed key.
 - `container::parse_refs` returns the text and the Refs; `strip_refs` is its first half. Dense numbering of picture ids is the Packer's job (task 9).
+
+Measured after the code (task 4.3, `ingest_real_fine_counts`): Science **169** Fine_Sections (55 chapters), Maths **96** (96 chapters). Science is at the top of the predicted 161 to 169 and equals the prototype's 169. The joined Fine_Sections equal the chapter text for every chapter on both Disks, and words and picture counts are equal. Content after a chapter div (outside it) becomes a Section of its own under Fine; the join check still holds.

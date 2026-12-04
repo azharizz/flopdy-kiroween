@@ -1,0 +1,23 @@
+[package]
+name = "flopdy"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+flopdy-codec = { path = "../codec" }
+base64 = "0.22"
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+imgref = "1"
+ravif = "0.11"
+rayon = "1"
+rgb = "0.8"
+roxmltree = "0.20"
+scraper = "0.20"
+sha2 = "0.10"
+thiserror = "1"
+zopfli = "0.8"
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"

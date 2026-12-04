@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/codec", "crates/flopdy", "crates/reader-wasm"]
+
+# The codec and the image encoders are unusably slow unoptimised.
+[profile.test]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3

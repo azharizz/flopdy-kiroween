@@ -241,3 +241,60 @@ bb04e830bdc53ffe32f219643a3b5c742c500d7c  2c maths-r10.img
 ```
 
 Note (review fix, Iteration 2): in the "first Section not fitted" notes, a title that is a bare file stem prints without the "<book> · " prefix. The Section is the same; only the label is shorter.
+
+
+## Iteration 3: pictures (`3b`, `3c`)
+
+Spec: `.kiro/specs/pictures/`. Only pictures changed: Figures of a few flat colours are Drawings (palette picture up to 640 px, one shared context-mixing model per Disk); other Figures are AVIF made by `avifenc -s 2 -q 32 --yuv 420 -d 8 -a tune=iq` at 320 px, split at the final `mdat` box, with all headers as one Codec stream. `3a` skipped: it would be `2a` again, because both new parts need decoder code the browser does not have. `baseline`, `2a`, `2b`, `2c` were not changed (`reader/open.html` untouched; `2b` embeds the frozen `reader/reader-it2.wasm`). Warm cache for the old settings; the new AVIF settings were encoded once during the first `3b` run. Run: `RAYON_NUM_THREADS=2 flopdy bench ../data/extracted ../data/out-it3b 3b` (and `3c`). "Figures KB" holds all Figures: Drawings, AVIF Picture data and the Header stream.
+
+### `3b` (Carried reader, `OPEN.HTM`)
+
+| Disk | Reserve | Sections | Words | Figures | Drawings | Formulas | Formulas (as text) | Reader KB | Text KB | Figures KB | Header stream KB | Formulas KB | Used / budget KB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| science | 10% Reserve held back | 59/169 | 75524 | 373 | 15 | 0 | 0 | 47.0 | 91.2 | 1058.0 | 2.8 | 0.0 | 1196.5 / 1281.0 |
+| science | 0% (whole disk) | 66/169 | 84654 | 440 | 16 | 0 | 0 | 50.6 | 102.2 | 1269.9 | 3.2 | 0.0 | 1423.0 / 1423.5 |
+| maths | 10% Reserve held back | 73/96 | 78127 | 668 | 573 | 7408 | 250 | 48.0 | 75.9 | 560.7 | 1.0 | 583.6 | 1268.5 / 1281.0 |
+| maths | 0% (whole disk) | 81/96 | 86767 | 780 | 668 | 7895 | 250 | 50.3 | 83.6 | 646.2 | 1.2 | 631.3 | 1411.5 / 1423.5 |
+science / 10% Reserve held back: first Section not fitted: Animal types; Formula uses shown: 0; Formulas as text: 0 (0 distinct LaTeX strings); Escape_Key 217, escape overhead 18620 B (1.56%); Codec 93440 B, zopfli 132462 B, ratio 0.705; Drawings: 15, Header stream 2879 B
+science / 0% (whole disk): first Section not fitted: Food chains; Formula uses shown: 0; Formulas as text: 0 (0 distinct LaTeX strings); Escape_Key 48, escape overhead 22192 B (1.56%); Codec 104609 B, zopfli 149717 B, ratio 0.699; Drawings: 16, Header stream 3319 B
+maths / 10% Reserve held back: first Section not fitted: 10-statistics-06; Formula uses shown: 13887; Formulas as text: 250 (245 distinct LaTeX strings); Escape_Key 111, escape overhead 19624 B (1.55%); Codec 77690 B, zopfli 120530 B, ratio 0.645; Drawings: 573, Header stream 1075 B
+maths / 0% (whole disk): first Section not fitted: 13.2 Right prisms and cylinders; Formula uses shown: 14865; Formulas as text: 250 (245 distinct LaTeX strings); Escape_Key 111, escape overhead 21855 B (1.55%); Codec 85626 B, zopfli 134109 B, ratio 0.638; Drawings: 668, Header stream 1215 B
+
+### `3c` (Installed reader, `DATA.FLP`)
+
+| Disk | Reserve | Sections | Words | Figures | Drawings | Formulas | Formulas (as text) | Reader KB | Text KB | Figures KB | Header stream KB | Formulas KB | Used / budget KB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| science | 10% Reserve held back | 61/169 | 77758 | 397 | 15 | 0 | 0 | 0.8 | 94.2 | 1138.7 | 3.0 | 0.0 | 1234.0 / 1281.0 |
+| science | 0% (whole disk) | 71/169 | 87231 | 445 | 16 | 0 | 0 | 0.9 | 105.1 | 1282.6 | 3.3 | 0.0 | 1389.0 / 1423.5 |
+| maths | 10% Reserve held back | 76/96 | 83154 | 701 | 594 | 7626 | 250 | 0.8 | 80.2 | 592.4 | 1.1 | 602.7 | 1276.5 / 1281.0 |
+| maths | 0% (whole disk) | 82/96 | 88129 | 821 | 706 | 7935 | 250 | 0.9 | 84.8 | 677.2 | 1.2 | 641.0 | 1404.0 / 1423.5 |
+science / 10% Reserve held back: first Section not fitted: Skeletons of vertebrates; Formula uses shown: 0; Formulas as text: 0 (0 distinct LaTeX strings); Codec 96470 B, zopfli 137077 B, ratio 0.704; Drawings: 15, Header stream 3028 B
+science / 0% (whole disk): first Section not fitted: Plant life cycles; Formula uses shown: 0; Formulas as text: 0 (0 distinct LaTeX strings); Codec 107670 B, zopfli 154336 B, ratio 0.698; Drawings: 16, Header stream 3357 B
+maths / 10% Reserve held back: first Section not fitted: 11-trigonometry-02; Formula uses shown: 14359; Formulas as text: 250 (245 distinct LaTeX strings); Codec 82123 B, zopfli 128079 B, ratio 0.641; Drawings: 594, Header stream 1175 B
+maths / 0% (whole disk): first Section not fitted: 13.3 Right pyramids, right cones and spheres; Formula uses shown: 14930; Formulas as text: 250 (245 distinct LaTeX strings); Codec 86814 B, zopfli 135964 B, ratio 0.639; Drawings: 706, Header stream 1223 B
+
+### Against the prototype targets (10% Reserve, recorded, not pass or fail)
+
+| Item | Target | `3b` here | `3c` here |
+|---|---|---|---|
+| Science words / Figures (Drawings) | ~78,000 / 396 (19) | 75,524 / 373 (15) | 77,758 / 397 (15) |
+| Maths words / Figures (Drawings) | ~88,000 / 815 (738) | 78,127 / 668 (573) | 83,154 / 701 (594) |
+| Maths Formulas | 7,930 | 7,408 | 7,626 |
+| Maths Sections `3c` | 83/96 | | 76/96 |
+
+The targets are not met on maths. The Drawings cost about 0.93 KB each (955 maths Drawings: 891,404 B in one stream, 1,001,027 B coded one by one), close to the 0.9 KB target. The gap sits in the Formula Bitmap_Stream of Iteration 2, which costs about 80 B per Formula here against 62 B in the prototype (see Iteration 2, "Cost of an unread Formula"); Formulas were out of scope. Reader KB of `3b` includes the escape overhead (1.55%) and the decoder (`reader/reader.wasm` is 42,901 B raw, was 32,097).
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `cargo test --workspace` (once) | passed: flopdy 128, codec 8 + 5 + 7 + 4, reader-wasm 4, integration tests |
+| `open3.html` in Node with the real wasm (`pack_3_open3_page_in_node_with_the_real_wasm`): text, then Formula bitmaps, Drawings and joined AVIF in the background, each byte-identical to the native decode | passed |
+| Real `3b` maths 10% `OPEN.HTM` in headless Google Chrome (`--dump-dom`, 60 s virtual time) | passed: 73 Section buttons, the first Section text shown, no error message. Pictures of the first Section were not inspected by eye. |
+| `baseline` guard (`sh scripts/baseline-guard.sh`) after tasks 2 and 3 | identical |
+| `2b`, `2c` image hashes and a second run of `3b`, `3c` | not run (skipped on request; the reviewer checks them). Determinism rests on the unit tests and the code having no clock or unordered output. |
+| Cold-cache timing | not measured |
+| Pictures seen in a real browser on a mounted Disk (Chrome, Edge, Firefox), `flopdy read` page of a `3c` file | PENDING HUMAN |
+| `fsck.fat -n`, OS mount | PENDING HUMAN |
+
+Known limit: the page decodes pictures in book order, so a Section far ahead of the decoder shows placeholders until its turn comes.

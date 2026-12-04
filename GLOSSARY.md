@@ -34,3 +34,7 @@
 **Container** — the one binary file part that holds a whole Pack of an Iteration 2 Disk: the text, the Formula pictures, the Figures and, for the Carried reader, the decoder. It is the whole of `DATA.FLP`, and the payload of `OPEN.HTM`.
 
 **Fine Section** — a Section made from a sub-section of a chapter (or from the text between sub-sections), instead of from the whole chapter.
+
+**Drawing** — a Figure of a few flat colours (at most 16), kept as a palette picture of up to 640 px and coded by the Drawing coder instead of AVIF. A Figure is a Drawing only if the detection says so and its coded size is smaller than its AVIF.
+
+**Header stream** — the part of every AVIF Figure up to and including the header of its last `mdat` box, all together as one Codec stream. The rest of each file is its Picture data. The reader joins the two again.

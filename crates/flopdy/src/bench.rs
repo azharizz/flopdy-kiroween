@@ -24,6 +24,13 @@ pub const COLUMNS: [&str; 11] = [
 ];
 
 /// Bench_Table_V2: the 11 columns of Iteration 1 plus "Formulas (as text)" after "Formulas".
+/// Bench_Table_V3 (Iteration 3): "Drawings" after "Figures", "Header stream KB" after "Figures KB".
+/// "Figures KB" holds all Figures: Drawings, AVIF Picture data and the Header stream.
+pub const COLUMNS_V3: [&str; 14] = [
+    "Disk", "Reserve", "Sections", "Words", "Figures", "Drawings", "Formulas", "Formulas (as text)", "Reader KB",
+    "Text KB", "Figures KB", "Header stream KB", "Formulas KB", "Used / budget KB",
+];
+
 pub const COLUMNS_V2: [&str; 12] = [
     "Disk", "Reserve", "Sections", "Words", "Figures", "Formulas", "Formulas (as text)", "Reader KB", "Text KB",
     "Figures KB", "Formulas KB", "Used / budget KB",
@@ -57,6 +64,9 @@ pub struct BenchRow {
     pub payload_b: usize,
     pub codec_b: Option<usize>,
     pub zopfli_b: Option<usize>,
+    /// Iteration 3 (`3b`, `3c`): distinct Drawings and the Codec size of the Header stream.
+    pub drawings: usize,
+    pub header_b: usize,
 }
 
 fn kb(bytes: usize) -> String {
@@ -88,6 +98,8 @@ impl BenchRow {
             payload_b: p.payload_bytes,
             codec_b: p.codec_bytes,
             zopfli_b: p.zopfli_bytes,
+            drawings: p.drawings,
+            header_b: p.header_bytes,
         }
     }
 
@@ -96,6 +108,17 @@ impl BenchRow {
         let c = self.cells();
         let [a, b, d, e, f, g, h, i, j, k, l] = c;
         [a, b, d, e, f, g, self.formulas_text.to_string(), h, i, j, k, l]
+    }
+
+    /// The 14 cells of the Bench_Table_V3.
+    pub fn cells_v3(&self) -> [String; 14] {
+        let [a, b, c, d, e, f, g, h, i, j, k, l] = self.cells_v2();
+        [a, b, c, d, e, self.drawings.to_string(), f, g, h, i, j, kb(self.header_b), k, l]
+    }
+
+    /// Note line of a V3 row.
+    pub fn note_v3(&self) -> String {
+        format!("{}; Drawings: {}, Header stream {} B", self.note_v2(), self.drawings, self.header_b)
     }
 
     /// Note line of a V2 row.
@@ -155,6 +178,15 @@ pub fn format_table_v2(rows: &[BenchRow]) -> String {
     let mut s = format!("| {} |\n|{}|\n", COLUMNS_V2.join(" | "), vec!["---"; COLUMNS_V2.len()].join("|"));
     for r in rows {
         s.push_str(&format!("| {} |\n", r.cells_v2().join(" | ")));
+    }
+    s
+}
+
+/// Markdown table of the Bench_Table_V3.
+pub fn format_table_v3(rows: &[BenchRow]) -> String {
+    let mut s = format!("| {} |\n|{}|\n", COLUMNS_V3.join(" | "), vec!["---"; COLUMNS_V3.len()].join("|"));
+    for r in rows {
+        s.push_str(&format!("| {} |\n", r.cells_v3().join(" | ")));
     }
     s
 }
@@ -240,6 +272,11 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         for r in &rows {
             let _ = writeln!(out, "{}", r.note());
         }
+    } else if pipeline.starts_with('3') {
+        let _ = write!(out, "{}", format_table_v3(&rows));
+        for r in &rows {
+            let _ = writeln!(out, "{}", r.note_v3());
+        }
     } else {
         let _ = write!(out, "{}", format_table_v2(&rows));
         for r in &rows {
@@ -291,6 +328,8 @@ mod tests {
                 payload_b: 0,
                 codec_b: None,
                 zopfli_b: None,
+                drawings: 0,
+                header_b: 0,
             })
     }
 
@@ -317,7 +356,7 @@ mod tests {
             disk: "science", reserve: "10% Reserve held back", packed: 3, total: 9, words: 1, figures: 0,
             formulas: 0, formula_uses: 0, reader_b: 2048, text_b: 1024, figures_b: 0, formulas_b: 0, used_clusters: 2561,
             budget_clusters: 2562, first_unfit: Some("X".into()),
-            formulas_text: 0, distinct_latex: 0, escape_key: None, escape_overhead: 0, payload_b: 0, codec_b: None, zopfli_b: None,
+            formulas_text: 0, distinct_latex: 0, escape_key: None, escape_overhead: 0, payload_b: 0, codec_b: None, zopfli_b: None, drawings: 0, header_b: 0,
         };
         assert_eq!(r.cells()[10], "1280.5 / 1281.0");
         assert!(r.note().contains("first Section not fitted: X"));
@@ -392,7 +431,7 @@ mod tests {
             formulas: 5561, formula_uses: 6000, reader_b: 14_336, text_b: 150_000, figures_b: 900_000, formulas_b: 200_000,
             used_clusters: 2560, budget_clusters: 2562, first_unfit: Some("Chapter 9".into()),
             formulas_text: 245, distinct_latex: 240, escape_key: Some(77), escape_overhead: 17_000, payload_b: 1_250_000,
-            codec_b: Some(150_000), zopfli_b: Some(210_000),
+            codec_b: Some(150_000), zopfli_b: Some(210_000), drawings: 0, header_b: 0,
         }
     }
 
@@ -422,7 +461,7 @@ mod tests {
             disk: "science", reserve: "10% Reserve held back", packed: 3, total: 9, words: 1, figures: 0,
             formulas: 0, formula_uses: 0, reader_b: 2048, text_b: 1024, figures_b: 0, formulas_b: 0, used_clusters: 2561,
             budget_clusters: 2562, first_unfit: Some("X".into()),
-            formulas_text: 0, distinct_latex: 0, escape_key: None, escape_overhead: 0, payload_b: 0, codec_b: None, zopfli_b: None,
+            formulas_text: 0, distinct_latex: 0, escape_key: None, escape_overhead: 0, payload_b: 0, codec_b: None, zopfli_b: None, drawings: 0, header_b: 0,
         };
         assert_eq!(
             format_table(&[r.clone()]),
@@ -590,5 +629,15 @@ mod tests {
     #[ignore]
     fn bench_real_images_2c() {
         check_real_images("out-it2c", "DATA.FLP", false);
+    }
+
+    #[test]
+    fn bench_v3_cells_add_drawings_and_header_stream() {
+        let r = BenchRow { drawings: 738, header_b: 2048, ..v2_row() };
+        let c = r.cells_v3();
+        assert_eq!(c.len(), COLUMNS_V3.len());
+        assert_eq!((c[4].as_str(), c[5].as_str(), c[11].as_str()), (r.cells()[4].as_str(), "738", "2.0"));
+        assert!(format_table_v3(&[r.clone()]).lines().next().unwrap().contains("| Figures | Drawings | Formulas |"));
+        assert!(r.note_v3().contains("Drawings: 738, Header stream 2048 B"));
     }
 }

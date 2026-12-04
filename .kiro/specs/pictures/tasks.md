@@ -19,6 +19,6 @@ Do not touch `.kiro/agents/flopdy-builder.json` or its `.bak`, `reader/builtin.h
   - [x] 3.1 Container mode 2 (tests first, `container_` names), pipelines `3b`, `3c` in `pack.rs`, wasm exports, `reader/open3.html`, rebuild `reader/reader.wasm`, `read.rs` for mode 2, Node check of the template and of the real wasm on a small Pack.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy container_ && TMPDIR=$PWD/target/tmp cargo test -p flopdy pack_3 && TMPDIR=$PWD/target/tmp cargo test -p flopdy read_ && TMPDIR=$PWD/target/tmp cargo test -p reader-wasm && sh scripts/baseline-guard.sh`
 
-- [ ] 4. Bench and docs
-  - [ ] 4.1 Bench columns (Drawings, Figures KB, Header stream KB) for `3b`, `3c`; run both Disks at both Reserves; `docs/BENCHMARKS.md` Iteration 3 section (with "3a skipped"); `docs/KIRO_LOG.md` lines; GLOSSARY terms; full `cargo test --workspace` once; one headless Chrome check of a 3b maths page.
+- [x] 4. Bench and docs
+  - [x] 4.1 Bench columns (Drawings, Figures KB, Header stream KB) for `3b`, `3c`; run both Disks at both Reserves; `docs/BENCHMARKS.md` Iteration 3 section (with "3a skipped"); `docs/KIRO_LOG.md` lines; GLOSSARY terms; full `cargo test --workspace` once; one headless Chrome check of a 3b maths page.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test --workspace`

@@ -15,6 +15,7 @@ What Kiro did and found, newest last.
 - Added steering (product, tech, structure, disk-budget) in `ac7f82c`, and the agents `flopdy-builder` and `flopdy-reviewer` (`ac6dba4`, `74888de`).
 - Added hooks `disk-budget-check` and `pre-commit-gate`.
 - Unverified, PENDING HUMAN: `fsck.fat -n` on each image, OS mount check, opening `OPEN.HTM` in a browser.
+- 21:45 Spec `self-opening-disk` (Iteration 2, "Spec: self-opening disk (Iteration 2)"): `requirements.md` (15 requirements, EARS), `design.md` (15 properties, 31 decisions), `tasks.md` (16 tasks, tests first, each with a Verify command, last two are the `flopdy-reviewer` review and the answers to it). Written by a Kiro Crew worker with no code changes. Found while reading: the Formula cache names are file stems, not paths as `formulas/README.md` says (spec fixes the README in task 12); the prototype's "245 as text" counts distinct LaTeX strings, the spec counts distinct pictures. Unverified, PENDING HUMAN: browser handling of the five undefined windows-1252 bytes.
 - Note: Kiro Crew does not enforce agent tool limits. The reviewer's no-write rule is instructions plus allowed and denied shell lists.
 
 Add an entry for every Kiro run that changes code, specs or results.

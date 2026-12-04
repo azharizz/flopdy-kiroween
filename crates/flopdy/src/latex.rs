@@ -13,6 +13,8 @@
 //! arg   := one atom without arguments | group
 //! ```
 
+#![allow(dead_code)]
+
 pub const MAX_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

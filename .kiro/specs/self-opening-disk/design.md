@@ -235,7 +235,7 @@ pub const CP1252: [(u8, u32); 27];
 | 0x0D CR | `\r` | the HTML parser turns CR into LF before the script runs; the literal also normalises CR |
 | 0x00 NUL | `\0`, or `\x00` if the next coded byte is `0` to `9` | the script-data state replaces NUL with U+FFFD; `\0` before a digit is a syntax error in a template |
 | 0x24 `$` | `\$` if the next coded byte is 0x7B `{` | `${` starts a substitution |
-| 0x3C `<` | `\<` if the next coded byte is 0x2F `/` or 0x21 `!` | `</script` ends the script and `<!--` changes the tokenizer state |
+| 0x2F `/` or 0x21 `!` | `\/` or `\!` if the previous coded byte is 0x3C `<` | `</script` ends the script and `<!--` changes the tokenizer state. The escape must sit after the `<`: the HTML tokenizer ignores JavaScript escapes, so `\<` would leave `</` intact (found in task 3; the first draft and review point 12 had this wrong). `\/` is `/` in a template literal |
 | everything else | unchanged | including 0x0A LF, 0x80 to 0xFF |
 
 The expected cost is 4 values in 256, about 1.56% of the bytes, one extra byte each; the key choice finds a better value than that average on real payloads (picture and codec bytes are not uniform).
@@ -357,7 +357,7 @@ For any byte string, `escape(b)` contains no `</`, no `<!`, no CR, no NUL, no `$
 **Validates: Requirements 5.1, 5.4, 5.8**
 
 ### Property 3: Escape_Key minimises the four-value cost
-For any payload, `escape_key` returns the smallest k whose count of bytes `b` with `b XOR k` in `{0x00, 0x0D, 0x5C, 0x60}` is minimal, and the escaped length equals `len + count + (number of NUL before a digit x 2) + (number of `$` before `{`) + (number of `<` before `/` or `!`)`.
+For any payload, `escape_key` returns the smallest k whose count of bytes `b` with `b XOR k` in `{0x00, 0x0D, 0x5C, 0x60}` is minimal, and the escaped length equals `len + count + (number of NUL before a digit x 2) + (number of `$` before `{`) + (number of `/` or `!` after `<`)`.
 **Validates: Requirements 5.3, 5.9**
 
 ### Property 4: Container round trip and rejection
@@ -438,7 +438,7 @@ Property-based testing applies to the escape, the key, the Container, the Text_S
 
 **Unit and example tests.**
 
-- Escape: one example per row of the escape table; `\0` before a digit becomes `\x00`; `$` before `{` and `<` before `/` or `!`; a payload of all 256 byte values; the key for a payload of zeros is not 0.
+- Escape: one example per row of the escape table; `\0` before a digit becomes `\x00`; `$` before `{` and `/` or `!` after `<`; a payload of all 256 byte values; the key for a payload of zeros is not 0.
 - cp1252: the Rust `CP1252` constant equals `TextDecoder("windows-1252")` for all 256 bytes (Node test).
 - Container: a hand-made vector with a known byte layout; bad mode; length past the end.
 - Text_Stream: example with two Sections, two Figures, one text and one picture Formula; reserved bytes.
@@ -536,3 +536,10 @@ The user ruled on the review before the build. `requirements.md` was not yet app
 #### Fine_Split survey (task 4.0)
 
 (To be filled by task 4.0.)
+
+#### Implementation notes: task 3
+
+- **Escape of `<`: the first draft was wrong.** It wrote `<` before `/` or `!` as `\<`. The HTML tokenizer does not read JavaScript escapes, so `\</script` still shows `</script` to it. The escape now sits after the `<`: `/` and `!` after `<` are written `\/` and `\!` (both are plain `/` and `!` in a template literal). Requirements 5.4 and 5.8, the table above and Properties 2 and 3 were corrected. The html5ever test (`page_html5ever_sees_the_script_we_wrote`) checks the payload `</script><!-- <script> -->` against a real HTML tokenizer.
+- `page::unescape` returns the code points the script sees (`Vec<u32>`), and `page::chars_to_bytes` is the Reader's inverse mapping (requirement 5.6); two steps, so the windows-1252 table is under test.
+- `build_page` removes the marker comments (`/*@CARRIED*/`, `/*@MATH*/`, `/*@END*/`) from every page, with the Carried_Block body only for `2b`; it also requires `<meta charset=windows-1252>` in the first 1,000 template bytes. `build_page_with_key` exists for tests that need a fixed key.
+- `container::parse_refs` returns the text and the Refs; `strip_refs` is its first half. Dense numbering of picture ids is the Packer's job (task 9).

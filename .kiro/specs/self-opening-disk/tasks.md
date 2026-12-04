@@ -39,7 +39,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 10.4, 10.5_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy latex_` (more than 0 tests)
 
-- [ ] 3. Container, Text_Stream and page assembly (pure functions)
+- [x] 3. Container, Text_Stream and page assembly (pure functions)
   - [ ] 3.1 Tests first: Properties 1 to 5 in `container.rs` and `page.rs` (escape round trip with the reference `unescape`; parser-safety of the escaped text; key minimum and escaped length formula; Container round trip and rejection incl. wrong magic; Text_Stream keeps the words, reserved bytes, dense ids), the escape-table examples, the all-256-bytes payload, the template checks on a small in-test template (ASCII, placeholders once, Carried_Block removal leaves no `WebAssembly`; the real template is checked in task 7).
     - `// Feature: self-opening-disk, Property 1: Escape round trip` (and 2, 3, 4, 5 likewise)
     - _Requirements: 3.3 to 3.6, 4.1 to 4.6, 5.1 to 5.10_

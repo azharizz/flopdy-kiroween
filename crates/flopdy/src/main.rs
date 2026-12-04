@@ -1,9 +1,11 @@
 mod bench;
+mod container;
 mod fat;
 mod formula_cache;
 mod img;
 mod ingest;
 mod latex;
+mod page;
 mod pack;
 
 fn main() {

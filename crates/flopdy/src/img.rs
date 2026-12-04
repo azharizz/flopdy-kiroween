@@ -18,6 +18,13 @@ pub const AVIF_SPEED: u8 = 4;
 pub const FIGURE_SETTINGS: &str = "fig-q35-s4-320";
 /// A pixel with grey below this is ink in a Bilevel_Bitmap.
 pub const INK_BELOW: u8 = 140;
+/// Iteration 3 Figures: avifenc speed 2, quality 32, 4:2:0, 8 bit, tune iq, 320 px.
+pub const AVIF3_SETTINGS: &str = "avif3-avifenc-s2-q32-iq-320";
+/// The same Figure with the Rust encoder (avifenc missing). A different id: the bytes differ.
+pub const AVIF3_FALLBACK_SETTINGS: &str = "avif3-ravif-s4-q32-320";
+/// A Figure's art: Drawing or AVIF, whichever is smaller (see `figure_art`).
+pub const ART3_SETTINGS: &str = "art3-drawing-or-avif3";
+pub const AVIFENC: &str = "/opt/homebrew/bin/avifenc";
 pub const FORMULA_SETTINGS: &str = "formula-l8-png-best";
 
 #[derive(Debug, thiserror::Error)]
@@ -150,6 +157,158 @@ pub fn encode_figure(src: &Path, cache: &Cache) -> Result<Vec<u8>, ImgError> {
             .map_err(|e| ImgError::Encode { path: src.to_path_buf(), reason: e.to_string() })?;
         Ok(res.avif_file)
     })
+}
+
+fn resized_320(src: &Path, bytes: &[u8]) -> Result<RgbImage, ImgError> {
+    let rgb = flatten(&decode(src, bytes)?);
+    let (tw, th) = target_size(rgb.width(), rgb.height());
+    Ok(if (tw, th) != (rgb.width(), rgb.height()) {
+        image::imageops::resize(&rgb, tw, th, image::imageops::FilterType::Lanczos3)
+    } else {
+        rgb
+    })
+}
+
+/// Encodes one Figure as AVIF for Iteration 3: `avifenc` (one job; the Packer runs many in
+/// parallel), or the Rust encoder when `avifenc` is missing. Cached.
+pub fn encode_avif3(src: &Path, cache: &Cache) -> Result<Vec<u8>, ImgError> {
+    let bytes = read(src)?;
+    let key = cache_key(&bytes, AVIF3_SETTINGS);
+    if let Some(hit) = cache.get(&key) {
+        return Ok(hit);
+    }
+    let fkey = cache_key(&bytes, AVIF3_FALLBACK_SETTINGS);
+    if let Some(hit) = cache.get(&fkey) {
+        if !Path::new(AVIFENC).exists() {
+            return Ok(hit);
+        }
+    }
+    let err = |reason: String| ImgError::Encode { path: src.to_path_buf(), reason };
+    let rgb = resized_320(src, &bytes)?;
+    if Path::new(AVIFENC).exists() {
+        let tmp = std::env::temp_dir();
+        let (png, out) = (tmp.join(format!("flopdy-{}-{}.png", std::process::id(), &key[..24])), tmp.join(format!("flopdy-{}-{}.avif", std::process::id(), &key[..24])));
+        rgb.save(&png).map_err(|e| err(e.to_string()))?;
+        let run = std::process::Command::new(AVIFENC)
+            .args(["-s", "2", "-q", "32", "--yuv", "420", "-d", "8", "-a", "tune=iq", "-j", "1"])
+            .arg(&png)
+            .arg(&out)
+            .output();
+        let _ = std::fs::remove_file(&png);
+        let ok = matches!(&run, Ok(o) if o.status.success());
+        let data = if ok { std::fs::read(&out).map_err(|e| err(e.to_string())) } else { Err(err(format!("avifenc failed: {run:?}"))) };
+        let _ = std::fs::remove_file(&out);
+        let data = data?;
+        cache.put(&key, &data);
+        return Ok(data);
+    }
+    let pixels: Vec<rgb::RGB8> = rgb.pixels().map(|p| rgb::RGB8::new(p[0], p[1], p[2])).collect();
+    let res = ravif::Encoder::new()
+        .with_quality(32.0)
+        .with_speed(4)
+        .with_num_threads(Some(1))
+        .encode_rgb(imgref::Img::new(pixels.as_slice(), rgb.width() as usize, rgb.height() as usize))
+        .map_err(|e| err(e.to_string()))?;
+    cache.put(&fkey, &res.avif_file);
+    Ok(res.avif_file)
+}
+
+/// What one Figure is stored as in Iteration 3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FigureArt {
+    Avif(Vec<u8>),
+    Drawing(Drawing),
+}
+
+/// A Drawing when the detection says so and its stand-alone coded size is smaller than the AVIF,
+/// else the AVIF. The decision depends on the picture only, so it is cached (byte 0: 0 = AVIF file,
+/// 1 = Drawing stream of one Drawing).
+pub fn figure_art(src: &Path, cache: &Cache) -> Result<FigureArt, ImgError> {
+    let bytes = read(src)?;
+    let key = cache_key(&bytes, ART3_SETTINGS);
+    let stored = cache.fetch(&key, || {
+        let avif = encode_avif3(src, cache)?;
+        if let Some(d) = detect_drawing(&decode(src, &bytes)?) {
+            let coded = flopdy_codec::drawing::encode(std::slice::from_ref(&d));
+            if coded.len() < avif.len() {
+                return Ok([&[1u8][..], &coded].concat());
+            }
+        }
+        Ok([&[0u8][..], &avif].concat())
+    })?;
+    let bad = |reason: &str| ImgError::Decode { path: src.to_path_buf(), reason: reason.to_string() };
+    match stored.split_first() {
+        Some((0, avif)) => Ok(FigureArt::Avif(avif.to_vec())),
+        Some((1, d)) => {
+            let mut v = flopdy_codec::drawing::decode(d).map_err(|e| bad(&e.to_string()))?;
+            (v.len() == 1).then(|| FigureArt::Drawing(v.remove(0))).ok_or_else(|| bad("cached Drawing is damaged"))
+        }
+        _ => Err(bad("cached picture is damaged")),
+    }
+}
+
+/// Length of the header of an AVIF file: everything up to and including the header of its
+/// final top-level `mdat` box. A file with no `mdat` (or damaged boxes) is all header.
+pub fn avif_header_len(f: &[u8]) -> usize {
+    let (mut at, mut found) = (0usize, None);
+    while at + 8 <= f.len() {
+        let size = u32::from_be_bytes([f[at], f[at + 1], f[at + 2], f[at + 3]]) as usize;
+        let (head, total) = match size {
+            0 => (8, f.len() - at),
+            1 if at + 16 <= f.len() => (16, u64::from_be_bytes(f[at + 8..at + 16].try_into().expect("8 bytes")) as usize),
+            1 => break,
+            n => (8, n),
+        };
+        if total < head {
+            break;
+        }
+        if &f[at + 4..at + 8] == b"mdat" {
+            found = Some(at + head);
+        }
+        match at.checked_add(total) {
+            Some(next) if next <= f.len() => at = next,
+            _ => break,
+        }
+    }
+    found.unwrap_or(f.len())
+}
+
+/// The Header stream before the Codec: for each AVIF in Figure order, `varint length`, header bytes.
+pub fn header_stream(headers: &[&[u8]]) -> Vec<u8> {
+    let mut o = Vec::new();
+    for h in headers {
+        let mut n = h.len();
+        while n >= 0x80 {
+            o.push((n & 0x7f) as u8 | 0x80);
+            n >>= 7;
+        }
+        o.push(n as u8);
+        o.extend_from_slice(h);
+    }
+    o
+}
+
+/// Reads a Header stream back. `None` if a length runs past the end.
+pub fn split_header_stream(b: &[u8]) -> Option<Vec<&[u8]>> {
+    let (mut at, mut out) = (0usize, Vec::new());
+    while at < b.len() {
+        let (mut n, mut shift) = (0usize, 0u32);
+        loop {
+            let c = *b.get(at)?;
+            at += 1;
+            n |= ((c & 0x7f) as usize).checked_shl(shift)?;
+            shift += 7;
+            if c & 0x80 == 0 {
+                break;
+            }
+            if shift > 28 {
+                return None;
+            }
+        }
+        out.push(b.get(at..at.checked_add(n)?)?);
+        at += n;
+    }
+    Some(out)
 }
 
 /// Encodes one Formula picture as 8-bit greyscale PNG.
@@ -362,6 +521,10 @@ fn png1_with(b: &Bitmap, options: Option<zopfli::Options>) -> Vec<u8> {
 /// Source of encoded pictures. The Packer takes this, so tests can swap it.
 pub trait PictureSource: Sync {
     fn figure(&self, path: &Path) -> Result<Vec<u8>, ImgError>;
+    /// Iteration 3: a Figure as a Drawing or an AVIF (the test doubles use the AVIF of `figure`).
+    fn art(&self, path: &Path) -> Result<FigureArt, ImgError> {
+        self.figure(path).map(FigureArt::Avif)
+    }
     fn formula(&self, path: &Path) -> Result<Vec<u8>, ImgError>;
     /// Bilevel_Bitmap of a Formula picture (not cached: it is cheap).
     fn bitmap(&self, path: &Path) -> Result<Bitmap, ImgError>;
@@ -375,6 +538,9 @@ pub struct FileEncoder {
 impl PictureSource for FileEncoder {
     fn figure(&self, path: &Path) -> Result<Vec<u8>, ImgError> {
         encode_figure(path, &self.cache)
+    }
+    fn art(&self, path: &Path) -> Result<FigureArt, ImgError> {
+        figure_art(path, &self.cache)
     }
     fn formula(&self, path: &Path) -> Result<Vec<u8>, ImgError> {
         encode_formula(path, &self.cache)
@@ -649,6 +815,72 @@ mod tests {
                 ds.len(),
                 t.elapsed()
             );
+        }
+    }
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(kind);
+        v.extend_from_slice(body);
+        v
+    }
+
+    #[test]
+    fn img_avif_split_at_the_final_mdat() {
+        let f = [boxed(b"ftyp", b"avif"), boxed(b"meta", &[7; 30]), boxed(b"mdat", &[9; 50])].concat();
+        let h = avif_header_len(&f);
+        assert_eq!(h, 8 + 4 + 8 + 30 + 8);
+        assert_eq!(&f[h..], &[9u8; 50][..]);
+        // two mdat boxes: the final one counts
+        let g = [f.clone(), boxed(b"mdat", &[1; 5])].concat();
+        assert_eq!(avif_header_len(&g), g.len() - 5);
+        // no mdat, a damaged size, 64-bit size: no panic, all header or the right cut
+        assert_eq!(avif_header_len(&boxed(b"ftyp", b"avif")), 12);
+        assert_eq!(avif_header_len(&[0, 0, 0, 3, b'm', b'd', b'a', b't', 1]), 9);
+        let mut big = vec![0, 0, 0, 1, b'm', b'd', b'a', b't'];
+        big.extend_from_slice(&(16u64 + 4).to_be_bytes());
+        big.extend_from_slice(&[5; 4]);
+        assert_eq!(avif_header_len(&big), 16);
+        assert_eq!(avif_header_len(&[]), 0);
+    }
+
+    #[test]
+    fn img_avif_header_stream_round_trip() {
+        let long = vec![3u8; 300];
+        let list: Vec<&[u8]> = vec![b"abc", b"", &long, b"z"];
+        let s = header_stream(&list);
+        assert_eq!(split_header_stream(&s).unwrap(), list);
+        assert!(split_header_stream(&s[..s.len() - 1]).is_none());
+        assert_eq!(split_header_stream(&[]).unwrap().len(), 0);
+        assert!(split_header_stream(&[0xff; 12]).is_none());
+    }
+
+    #[test]
+    fn img_avif_real_file_splits_and_joins() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write_png(d.path(), "f.png", 90, 60);
+        let a = encode_avif3(&p, &Cache::none()).unwrap();
+        assert_eq!(&a[4..12], b"ftypavif");
+        let h = avif_header_len(&a);
+        assert!(h > 12 && h < a.len(), "header {h} of {}", a.len());
+        assert_eq!(&a[h - 4..h], b"mdat");
+        assert_eq!([&a[..h], &a[h..]].concat(), a);
+    }
+
+    #[test]
+    fn img_avif_art_is_cached_and_prefers_the_smaller() {
+        let d = tempfile::tempdir().unwrap();
+        let cache = Cache::new(d.path().join("cache"));
+        let flat = flat_picture(100, 80);
+        let p = d.path().join("flat.png");
+        flat.save(&p).unwrap();
+        let first = figure_art(&p, &cache).unwrap();
+        assert_eq!(figure_art(&p, &cache).unwrap(), first, "second call reads the cache");
+        let busy = write_png(d.path(), "busy.png", 64, 64);
+        assert!(matches!(figure_art(&busy, &cache).unwrap(), FigureArt::Avif(_)));
+        match first {
+            FigureArt::Drawing(x) => assert_eq!((x.w, x.h), (100, 80)),
+            FigureArt::Avif(a) => assert!(a.len() <= flopdy_codec::drawing::encode(&[detect_drawing(&flat).unwrap()]).len()),
         }
     }
 }

@@ -11,8 +11,8 @@ Do not touch `.kiro/agents/flopdy-builder.json` or its `.bak`, `reader/builtin.h
   - [x] 1.2 Detection in `img.rs` (`detect_drawing`), with unit tests (`img_drawing_`): a flat three-colour picture is a Drawing, noise is not, thresholds, mapping weights. Ignored real-data test that counts Drawings of the maths and science Figures.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy-codec drawing_ && TMPDIR=$PWD/target/tmp cargo test -p flopdy-codec bitmap && TMPDIR=$PWD/target/tmp cargo test -p flopdy img_drawing_` (more than 0 tests each)
 
-- [ ] 2. AVIF with shared headers
-  - [ ] 2.1 `img::encode_avif3` (avifenc, fallback ravif, cache), `figure_art` (Drawing or AVIF, cached), `split_avif`, header stream build and parse; `PictureSource::art`. Tests (`img_avif_`): split on a made-up box file and on a real small file, header stream round trip, cache hit.
+- [x] 2. AVIF with shared headers
+  - [x] 2.1 `img::encode_avif3` (avifenc, fallback ravif, cache), `figure_art` (Drawing or AVIF, cached), `split_avif`, header stream build and parse; `PictureSource::art`. Tests (`img_avif_`): split on a made-up box file and on a real small file, header stream round trip, cache hit.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy img_avif_ && sh scripts/baseline-guard.sh`
 
 - [ ] 3. Carried reader, `3b`, `3c`

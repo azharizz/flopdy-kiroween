@@ -27,7 +27,11 @@ pub struct SectionStat {
     pub id: usize,
     pub words: usize,
     pub figures: usize,
+    /// Formula uses shown in this Section (a repeated Formula counts each time).
     pub formulas: usize,
+    /// Distinct Formulas first stored by this Section (summed over a Pack, the
+    /// number of distinct Formulas on the Disk).
+    pub formulas_new: usize,
     pub text_bytes: usize,
     pub figure_bytes: usize,
     pub formula_bytes: usize,
@@ -211,6 +215,7 @@ pub fn baseline(
             words: sec.words,
             figures: uses(PictureKind::Figure),
             formulas: uses(PictureKind::Formula),
+            formulas_new: new.iter().filter(|p| p.kind == PictureKind::Formula).count(),
             text_bytes: packed.gz.len(),
             figure_bytes: first_bytes(PictureKind::Figure),
             formula_bytes: first_bytes(PictureKind::Formula),
@@ -385,20 +390,24 @@ mod tests {
                 prop_assert_eq!(st.words, s.words);
                 prop_assert_eq!(st.figures, s.pictures.iter().filter(|p| p.kind == PictureKind::Figure).count());
                 prop_assert_eq!(st.formulas, s.pictures.iter().filter(|p| p.kind == PictureKind::Formula).count());
-                let (mut fb, mut mb) = (0, 0);
+                let (mut fb, mut mb, mut mnew) = (0, 0, 0);
                 for p in &s.pictures {
                     if first.insert(p.key.clone()) {
                         let n = order.iter().position(|k| *k == p.key).unwrap();
                         let len = pack.files.pics[n].1.len();
-                        if p.kind == PictureKind::Figure { fb += len } else { mb += len }
+                        if p.kind == PictureKind::Figure { fb += len } else { mb += len; mnew += 1 }
                     }
                 }
                 prop_assert_eq!((st.figure_bytes, st.formula_bytes), (fb, mb));
+                prop_assert_eq!(st.formulas_new, mnew);
             }
             let gz_total: usize = gz_fields(&html).iter().map(|g| g.len()).sum();
             prop_assert_eq!(pack.text_bytes, gz_total);
             prop_assert_eq!(pack.reader_bytes + pack.text_bytes, html.len());
             prop_assert_eq!(pack.sections.iter().map(|s| s.text_bytes).sum::<usize>(), gz_total);
+            // distinct Formulas on the Disk = stored Formula pictures
+            let stored_m = pack.files.pics.iter().filter(|(_, b)| b.starts_with(b"\x89PNG")).count();
+            prop_assert_eq!(pack.sections.iter().map(|s| s.formulas_new).sum::<usize>(), stored_m);
         }
 
         // Property 16

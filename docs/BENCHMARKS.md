@@ -21,10 +21,10 @@ cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1
 |---|---|---|---|---|---|---|---|---|---|---|
 | science | 10% Reserve held back | 15/55 | 50694 | 238 | 0 | 13.5 | 129.6 | 937.4 | 0.0 | 1146.0 / 1281.0 |
 | science | 0% (whole disk) | 18/55 | 62075 | 289 | 0 | 15.4 | 156.2 | 1124.4 | 0.0 | 1376.0 / 1423.5 |
-| maths | 10% Reserve held back | 7/96 | 5584 | 7 | 1091 | 33.7 | 11.9 | 13.0 | 767.0 | 1049.5 / 1281.0 |
-| maths | 0% (whole disk) | 9/96 | 6229 | 7 | 1310 | 40.4 | 13.8 | 13.0 | 1069.6 | 1413.0 / 1423.5 |
+| maths | 10% Reserve held back | 7/96 | 5584 | 7 | 822 | 33.7 | 11.9 | 13.0 | 767.0 | 1049.5 / 1281.0 |
+| maths | 0% (whole disk) | 9/96 | 6229 | 7 | 1014 | 40.4 | 13.8 | 13.0 | 1069.6 | 1413.0 / 1423.5 |
 
-Words, Figures and Formulas count uses in packed Sections. Figures KB and Formulas KB count each picture once (in the Section that first uses it). Stored pictures: science 238 and 288, maths 828 and 1,020.
+Formulas counts distinct Formulas: a Formula shown more than once is stored once and counted once (since commit "Bench: count distinct Formulas"). Formula uses shown, printed by `flopdy bench` in the note lines: maths 1,091 (10%) and 1,310 (0%). Words and Figures count uses in packed Sections. Figures KB and Formulas KB count each picture once (in the Section that first uses it). Stored pictures: science 238 and 288, maths 828 and 1,020.
 
 ### First Section not fitted
 

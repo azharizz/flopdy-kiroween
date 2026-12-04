@@ -26,7 +26,10 @@ pub struct BenchRow {
     pub total: usize,
     pub words: usize,
     pub figures: usize,
+    /// Distinct Formulas stored on the Disk (the Formulas column).
     pub formulas: usize,
+    /// Formula uses shown, a repeated Formula counted each time (note line only).
+    pub formula_uses: usize,
     pub reader_b: usize,
     pub text_b: usize,
     pub figures_b: usize,
@@ -49,7 +52,8 @@ impl BenchRow {
             total,
             words: p.sections.iter().map(|s| s.words).sum(),
             figures: p.sections.iter().map(|s| s.figures).sum(),
-            formulas: p.sections.iter().map(|s| s.formulas).sum(),
+            formulas: p.sections.iter().map(|s| s.formulas_new).sum(),
+            formula_uses: p.sections.iter().map(|s| s.formulas).sum(),
             reader_b: p.reader_bytes,
             text_b: p.text_bytes,
             figures_b: p.sections.iter().map(|s| s.figure_bytes).sum(),
@@ -77,10 +81,11 @@ impl BenchRow {
     }
 
     pub fn note(&self) -> String {
-        match &self.first_unfit {
-            Some(t) => format!("{} / {}: first Section not fitted: {t}", self.disk, self.reserve),
-            None => format!("{} / {}: all Sections fitted", self.disk, self.reserve),
-        }
+        let fit = match &self.first_unfit {
+            Some(t) => format!("first Section not fitted: {t}"),
+            None => "all Sections fitted".to_string(),
+        };
+        format!("{} / {}: {fit}; Formula uses shown: {}", self.disk, self.reserve, self.formula_uses)
     }
 }
 
@@ -182,6 +187,7 @@ mod tests {
                 words: w,
                 figures: f,
                 formulas: m,
+                formula_uses: m,
                 reader_b: r,
                 text_b: t,
                 figures_b: fb,
@@ -213,7 +219,7 @@ mod tests {
     fn example_used_budget() {
         let r = BenchRow {
             disk: "science", reserve: "10% Reserve held back", packed: 3, total: 9, words: 1, figures: 0,
-            formulas: 0, reader_b: 2048, text_b: 1024, figures_b: 0, formulas_b: 0, used_clusters: 2561,
+            formulas: 0, formula_uses: 0, reader_b: 2048, text_b: 1024, figures_b: 0, formulas_b: 0, used_clusters: 2561,
             budget_clusters: 2562, first_unfit: Some("X".into()),
         };
         assert_eq!(r.cells()[10], "1280.5 / 1281.0");

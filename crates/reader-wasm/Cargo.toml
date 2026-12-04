@@ -8,9 +8,3 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 flopdy-codec = { path = "../codec" }
-
-[profile.release]
-opt-level = "z"
-lto = true
-panic = "abort"
-strip = true

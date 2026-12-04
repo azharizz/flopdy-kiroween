@@ -15,14 +15,14 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - _Requirements: 1.1, 1.2, 1.4_
   - Verify: `cargo build --workspace && cargo test --workspace`
 
-- [ ] 2. Context-mixing codec
-  - [ ] 2.1 Tests first: property tests 1 to 3 (round trip incl. empty, determinism, no panic on garbage and prefixes) in `crates/codec/tests/`.
+- [x] 2. Context-mixing codec
+  - [x] 2.1 Tests first: property tests 1 to 3 (round trip incl. empty, determinism, no panic on garbage and prefixes) in `crates/codec/tests/`.
     - _Requirements: 2.3, 2.4, 2.5, 2.6_
-  - [ ] 2.2 Implement `encode`/`decode`, `CodecError`, stream format `FCM1` + varint length + payload + CRC-32; integer-only model (orders 1-4, 6, word, mixer, APM).
+  - [x] 2.2 Implement `encode`/`decode`, `CodecError`, stream format `FCM1` + varint length + payload + CRC-32; integer-only model (orders 1-4, 6, word, mixer, APM).
     - _Requirements: 2.1, 2.2, 2.9_
-  - [ ] 2.3 Examples `cm` and `enc`.
+  - [x] 2.3 Examples `cm` and `enc`.
     - _Requirements: 2.7, 2.8_
-  - Verify: `cargo test -p flopdy-codec && cargo run -p flopdy-codec --release --example cm -- ../data/extracted/Gr6_NaturalSciences_Learner_Eng/OPS/xhtml/ll.xhtml || cargo run -p flopdy-codec --release --example cm -- README.md`
+  - Verify: `cargo test -p flopdy-codec && cargo run -p flopdy-codec --release --example cm -- ../data/extracted/Gr6_NaturalSciences_Learner_Eng/OPS/xhtml/Grade-6/ll.xhtml`
 
 - [ ] 3. Fat_Writer
   - [ ] 3.1 Tests first: empty image (2847/0), `A.TXT` 513 B + `I/0` 1 B = 4 clusters, 2848-cluster file error, size 1,474,560, boot-sector geometry and label, property 4, 5, 6 (model equals `fatfs`).

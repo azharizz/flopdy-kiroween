@@ -11,3 +11,10 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+lto = "thin"
+panic = "abort"
+strip = true
+
+# The decoder is paid for in Disk budget: build it for size.
+[profile.release.package.reader-wasm]
+opt-level = "z"

@@ -30,10 +30,10 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
   - [x] 3.2 Implement `fat.rs` (`DiskFiles`, `clusters_needed`, `write_image`, `read_back`, `DiskStats`, `FatError`).
   - Verify: `cargo test -p flopdy fat`
 
-- [ ] 4. Formula cache parser and printer
-  - [ ] 4.1 Tests first: property 10 and 11, plus example errors with line numbers.
+- [x] 4. Formula cache parser and printer
+  - [x] 4.1 Tests first: property 10 and 11, plus example errors with line numbers.
     - _Requirements: 6.5, 6.6, 6.7_
-  - [ ] 4.2 Implement `formula_cache.rs`; create `formulas/gr10-maths.tsv` (empty) and `formulas/README.md`; test that the committed file parses.
+  - [x] 4.2 Implement `formula_cache.rs`; create `formulas/gr10-maths.tsv` (empty) and `formulas/README.md`; test that the committed file parses.
     - _Requirements: 6.1 to 6.4_
   - Verify: `cargo test -p flopdy formula_cache`
 

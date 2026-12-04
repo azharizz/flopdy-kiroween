@@ -19,7 +19,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
 
 ## Tasks
 
-- [ ] 1. Bitmap codec in the codec crate (and the baseline guard)
+- [x] 1. Bitmap codec in the codec crate (and the baseline guard)
   - [ ] 1.1 Make `scripts/baseline-guard.sh` and run it once before any code change (it must pass; this also warms the AVIF cache).
     - _Requirements: 1.4_
   - [ ] 1.2 Golden test first in `crates/codec/tests/golden.rs`: the encoded bytes of three fixed texts (empty, short, 2 KB of repeated text) are written as constants taken from the current code. Then factor the binary arithmetic coder out of `encode` and `decode` in `crates/codec/src/lib.rs` into a small struct (encoder and decoder) used by the text codec and the bitmap model. The golden bytes and Iteration 1 Properties 1 to 3 must stay green: `FCM1` output does not change.

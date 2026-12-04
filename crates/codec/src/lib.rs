@@ -13,6 +13,8 @@
 //! previous byte refines the result, and a 32-bit binary arithmetic coder
 //! writes it.
 
+pub mod bitmap;
+
 const MAGIC: &[u8; 4] = b"FCM1";
 /// Largest original length `decode` accepts (2^28 bytes).
 pub const MAX_LEN: usize = 1 << 28;
@@ -28,16 +30,19 @@ pub enum CodecError {
     Truncated,
     LengthTooLarge,
     ChecksumMismatch,
+    /// A Bitmap_Stream with a bad header, a size over the limits, or too few bytes.
+    BadBitmap,
 }
 
 impl CodecError {
-    /// Stable numeric code (1 to 4), used by the WASM wrapper.
+    /// Stable numeric code (1 to 5), used by the WASM wrapper.
     pub fn code(self) -> usize {
         match self {
             CodecError::BadMagic => 1,
             CodecError::Truncated => 2,
             CodecError::LengthTooLarge => 3,
             CodecError::ChecksumMismatch => 4,
+            CodecError::BadBitmap => 5,
         }
     }
 }
@@ -49,6 +54,7 @@ impl std::fmt::Display for CodecError {
             CodecError::Truncated => "codec stream is truncated",
             CodecError::LengthTooLarge => "codec stream claims too large an original length",
             CodecError::ChecksumMismatch => "codec stream checksum mismatch",
+            CodecError::BadBitmap => "bitmap stream is damaged or out of limits",
         })
     }
 }
@@ -74,7 +80,7 @@ fn crc32(data: &[u8]) -> u32 {
 }
 
 /// Logistic function, 12-bit: maps stretch domain -2047..2047 to 0..4095.
-fn squash(d: i32) -> i32 {
+pub(crate) fn squash(d: i32) -> i32 {
     const T: [i32; 33] = [
         1, 2, 3, 6, 10, 16, 27, 45, 73, 120, 194, 310, 488, 747, 1101, 1546, 2047, 2549, 2994, 3348,
         3607, 3785, 3901, 3975, 4022, 4050, 4068, 4079, 4085, 4089, 4092, 4093, 4094,
@@ -91,9 +97,23 @@ fn squash(d: i32) -> i32 {
 }
 
 #[inline]
-fn hash(a: u32, b: u32) -> u32 {
+pub(crate) fn hash(a: u32, b: u32) -> u32 {
     let h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B).rotate_left(13);
     h.wrapping_mul(0xC2B2_AE35) ^ (h >> 15)
+}
+
+/// Inverse of `squash`: 12-bit probability to the stretch domain.
+pub(crate) fn stretch_table() -> Vec<i16> {
+    let mut stretch = vec![0i16; 4096];
+    let mut pi = 0usize;
+    for x in -2047..=2047 {
+        let v = squash(x) as usize;
+        for s in stretch.iter_mut().take(v + 1).skip(pi) {
+            *s = x as i16;
+        }
+        pi = v + 1;
+    }
+    stretch
 }
 
 // ---------- model ----------
@@ -120,15 +140,7 @@ struct Model {
 
 impl Model {
     fn new() -> Self {
-        let mut stretch = vec![0i16; 4096];
-        let mut pi = 0usize;
-        for x in -2047..=2047 {
-            let v = squash(x) as usize;
-            for s in stretch.iter_mut().take(v + 1).skip(pi) {
-                *s = x as i16;
-            }
-            pi = v + 1;
-        }
+        let stretch = stretch_table();
         let mut apm = vec![0u16; 256 * 256 * 33];
         for (i, a) in apm.iter_mut().enumerate() {
             *a = (squash((i as i32 % 33 - 16) * 128) * 16) as u16;
@@ -222,9 +234,96 @@ impl Model {
     }
 }
 
+// ---------- binary arithmetic coder ----------
+
+/// Carry-less 32-bit binary arithmetic encoder. `p` is the probability that
+/// the bit is 1, 16 bit (1..65535). The text codec passes its 12-bit
+/// probability shifted left by 4, which gives the same split as before.
+pub(crate) struct Encoder {
+    x1: u32,
+    x2: u32,
+    pub(crate) out: Vec<u8>,
+}
+
+impl Encoder {
+    pub(crate) fn new(out: Vec<u8>) -> Self {
+        Encoder { x1: 0, x2: u32::MAX, out }
+    }
+
+    pub(crate) fn bit(&mut self, bit: u32, p: u32) {
+        let mid = self.x1 + (((self.x2 - self.x1) as u64 * p as u64) >> 16) as u32;
+        if bit == 1 {
+            self.x2 = mid;
+        } else {
+            self.x1 = mid + 1;
+        }
+        while (self.x1 ^ self.x2) & 0xff00_0000 == 0 {
+            self.out.push((self.x2 >> 24) as u8);
+            self.x1 <<= 8;
+            self.x2 = self.x2 << 8 | 255;
+        }
+    }
+
+    /// Flushes the coder and returns the buffer.
+    pub(crate) fn finish(mut self) -> Vec<u8> {
+        self.out.extend_from_slice(&self.x1.to_be_bytes());
+        self.out
+    }
+}
+
+/// Decoder matching [`Encoder`]. Reading past the end yields zero bytes and
+/// is counted in `overrun`.
+pub(crate) struct Decoder<'a> {
+    x1: u32,
+    x2: u32,
+    x: u32,
+    data: &'a [u8],
+    pos: usize,
+    pub(crate) overrun: usize,
+}
+
+impl<'a> Decoder<'a> {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
+        let mut d = Decoder { x1: 0, x2: u32::MAX, x: 0, data, pos: 0, overrun: 0 };
+        for _ in 0..4 {
+            d.x = d.x << 8 | d.next();
+        }
+        d
+    }
+
+    fn next(&mut self) -> u32 {
+        match self.data.get(self.pos) {
+            Some(&b) => {
+                self.pos += 1;
+                b as u32
+            }
+            None => {
+                self.overrun += 1;
+                0
+            }
+        }
+    }
+
+    pub(crate) fn bit(&mut self, p: u32) -> u32 {
+        let mid = self.x1 + (((self.x2 - self.x1) as u64 * p as u64) >> 16) as u32;
+        let bit = (self.x <= mid) as u32;
+        if bit == 1 {
+            self.x2 = mid;
+        } else {
+            self.x1 = mid + 1;
+        }
+        while (self.x1 ^ self.x2) & 0xff00_0000 == 0 {
+            self.x1 <<= 8;
+            self.x2 = self.x2 << 8 | 255;
+            self.x = self.x << 8 | self.next();
+        }
+        bit
+    }
+}
+
 // ---------- stream ----------
 
-fn put_varint(out: &mut Vec<u8>, mut v: usize) {
+pub(crate) fn put_varint(out: &mut Vec<u8>, mut v: usize) {
     while v >= 0x80 {
         out.push((v & 0x7f) as u8 | 0x80);
         v >>= 7;
@@ -232,7 +331,7 @@ fn put_varint(out: &mut Vec<u8>, mut v: usize) {
     out.push(v as u8);
 }
 
-fn get_varint(data: &[u8]) -> Option<(usize, usize)> {
+pub(crate) fn get_varint(data: &[u8]) -> Option<(usize, usize)> {
     let mut v = 0usize;
     for (i, &b) in data.iter().enumerate().take(9) {
         v |= ((b & 0x7f) as usize) << (7 * i);
@@ -248,25 +347,15 @@ pub fn encode(input: &[u8]) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     put_varint(&mut out, input.len());
     let mut m = Model::new();
-    let (mut x1, mut x2) = (0u32, u32::MAX);
+    let mut enc = Encoder::new(out);
     for &c in input {
         for i in (0..8).rev() {
             let bit = (c as u32 >> i) & 1;
-            let mid = x1 + (((x2 - x1) as u64 * m.pr as u64) >> 12) as u32;
-            if bit == 1 {
-                x2 = mid;
-            } else {
-                x1 = mid + 1;
-            }
+            enc.bit(bit, m.pr << 4);
             m.update(bit);
-            while (x1 ^ x2) & 0xff00_0000 == 0 {
-                out.push((x2 >> 24) as u8);
-                x1 <<= 8;
-                x2 = x2 << 8 | 255;
-            }
         }
     }
-    out.extend_from_slice(&x1.to_be_bytes());
+    let mut out = enc.finish();
     out.extend_from_slice(&crc32(input).to_le_bytes());
     out
 }
@@ -291,44 +380,18 @@ pub fn decode(data: &[u8]) -> Result<Vec<u8>, CodecError> {
     let (payload, crc_bytes) = body.split_at(body.len() - 4);
     let crc = u32::from_le_bytes([crc_bytes[0], crc_bytes[1], crc_bytes[2], crc_bytes[3]]);
 
-    let pos = std::cell::Cell::new(0usize);
-    let overrun = std::cell::Cell::new(0usize);
-    let next = || -> u32 {
-        let p = pos.get();
-        if p < payload.len() {
-            pos.set(p + 1);
-            payload[p] as u32
-        } else {
-            overrun.set(overrun.get() + 1);
-            0
-        }
-    };
     let mut m = Model::new();
     let mut out = Vec::with_capacity(len.min(1 << 20));
-    let (mut x1, mut x2, mut x) = (0u32, u32::MAX, 0u32);
-    for _ in 0..4 {
-        x = x << 8 | next();
-    }
+    let mut dec = Decoder::new(payload);
     for _ in 0..len {
         let mut c = 1u32;
         while c < 256 {
-            let mid = x1 + (((x2 - x1) as u64 * m.pr as u64) >> 12) as u32;
-            let bit = (x <= mid) as u32;
-            if bit == 1 {
-                x2 = mid;
-            } else {
-                x1 = mid + 1;
-            }
+            let bit = dec.bit(m.pr << 4);
             m.update(bit);
             c = c << 1 | bit;
-            while (x1 ^ x2) & 0xff00_0000 == 0 {
-                x1 <<= 8;
-                x2 = x2 << 8 | 255;
-                x = x << 8 | next();
-            }
         }
         out.push(c as u8);
-        if overrun.get() > 4 {
+        if dec.overrun > 4 {
             return Err(CodecError::Truncated);
         }
     }

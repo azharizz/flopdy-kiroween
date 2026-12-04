@@ -87,7 +87,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy --test open_template && TMPDIR=$PWD/target/tmp cargo test -p flopdy open_check && cargo run -p flopdy --release --example mathcheck -- formulas/gr10-maths.tsv target/tmp/math.html && wc -c reader/open.html target/tmp/math.html`
   - PENDING HUMAN: look at `target/tmp/math.html` and check the 250 readings by eye.
 
-- [ ] 8. Decoder_Wasm
+- [x] 8. Decoder_Wasm
   - [ ] 8.1 Tests first: host tests in `crates/reader-wasm` for `decode_bitmaps_slice` and the C ABI (garbage, prefixes, valid data, error code 5); `crates/flopdy/tests/wasm_check.js` plus the Rust test `reader_wasm_in_node` (encode a text and a bitmap list with the current Codec, decode with `reader/reader.wasm` in Node, compare; same Node rule as 7.1).
     - _Requirements: 8.5, 8.6, 8.7_
   - [ ] 8.2 Add `decode_bitmaps` to `crates/reader-wasm/src/lib.rs`. Write `scripts/build-reader.sh` (design.md), run it, commit `reader/reader.wasm`. Update `crates/reader-wasm/README.md` with the command. The Codec is final here (task 5), so the wasm is not rebuilt for a model change.

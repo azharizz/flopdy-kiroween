@@ -1,7 +1,7 @@
 // Node checks of reader/open.html (self-opening-disk task 7, also run on built pages).
 //
 //   node open_check.js template <cp1252.json>        template-level checks
-//   node open_check.js page <page.html> <container.bin> <text-stream.bin>
+//   node open_check.js page <page.html> <container.bin> <text-stream.bin> [<bmp-table.bin>]
 //
 // The page code is evaluated the way a browser reads it: the page bytes are
 // decoded as windows-1252, the script text is cut out and run with `module`
@@ -92,7 +92,7 @@ async function template(cpFile) {
   console.log("open_check template: ok (" + n + " formulas rendered, " + lines.length + " verdicts)");
 }
 
-async function page(htmlFile, containerFile, textFile) {
+async function page(htmlFile, containerFile, textFile, bmpsFile) {
   const html = new TextDecoder("windows-1252").decode(fs.readFileSync(htmlFile));
   const o = load(html);
   const bytes = o.openPayload(o.P, o.K);
@@ -109,7 +109,12 @@ async function page(htmlFile, containerFile, textFile) {
       }
     }
   }
-  if (c.mode) assert((await o.formulaPics(c)).length >= 0);
+  if (c.mode) {
+    // Codec pages: the Decoder_Wasm, run by the page code, must give the expected BMP table
+    const pics = await o.formulaPics(c), t = fs.readFileSync(bmpsFile), n = t.readUInt32LE(0);
+    assert.strictEqual(pics.length, n);
+    for (let i = 0; i < n; i++) assert.deepStrictEqual(Buffer.from(pics[i]), t.subarray(t.readUInt32LE(4 + 4 * i), t.readUInt32LE(8 + 4 * i)));
+  }
   console.log("open_check page: ok (" + secs.length + " sections, mode " + c.mode + ")");
 }
 

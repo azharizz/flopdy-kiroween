@@ -439,4 +439,59 @@ mod tests {
         let f = |n: &str| dir.join(n).to_str().unwrap().to_string();
         run_node(&[OPEN_CHECK, "page", &f("open-2a.html"), &f("open-2a.container"), &f("open-2a.text")]);
     }
+
+    fn bitmaps_for_tests() -> Vec<flopdy_codec::bitmap::Bitmap> {
+        use flopdy_codec::bitmap::Bitmap;
+        let mk = |w: usize, h: usize, k: usize| Bitmap { w, h, px: (0..w * h).map(|i| (i % k == 0 || i % 7 == 1) as u8).collect() };
+        vec![mk(20, 12, 5), mk(31, 9, 3), mk(7, 12, 4)]
+    }
+
+    #[test]
+    fn reader_wasm_in_node() {
+        let dir = tmp();
+        let text: Vec<u8> = "The wasm decoder must give back every word. ".repeat(40).into_bytes();
+        let bits = flopdy_codec::bitmap::encode(&bitmaps_for_tests());
+        let table = flopdy_codec::bitmap::decode_to_bmp_table(&bits).unwrap();
+        let f = |n: &str, d: &[u8]| {
+            std::fs::write(dir.join(n), d).unwrap();
+            dir.join(n).to_str().unwrap().to_string()
+        };
+        let wasm = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reader/reader.wasm");
+        run_node(&[
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/wasm_check.js"),
+            wasm,
+            &f("wasm.fcm", &flopdy_codec::encode(&text)),
+            &f("wasm.text", &text),
+            &f("wasm.bits", &bits),
+            &f("wasm.bmps", &table),
+        ]);
+    }
+
+    /// A `2b`-style page: the real page code runs the real Decoder_Wasm in Node.
+    #[test]
+    fn open_check_built_codec_page_in_node() {
+        use crate::container::{build, build_text_stream, Mode, Parts, Ref, StreamSection};
+        let m = '\u{FFFC}';
+        let text = format!("Codec words {m} and {m}.");
+        let stream = build_text_stream(&[StreamSection {
+            title: "Book \u{b7} codec",
+            text: &text,
+            refs: vec![Ref::FormulaPic { id: 0, block: false }, Ref::FormulaPic { id: 2, block: true }],
+        }])
+        .unwrap();
+        let bits = flopdy_codec::bitmap::encode(&bitmaps_for_tests());
+        let wasm = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../reader/reader.wasm")).unwrap();
+        let mut deflated = Vec::new();
+        zopfli::compress(zopfli::Options::default(), zopfli::Format::Deflate, &wasm[..], &mut deflated).unwrap();
+        let parts = Parts { mode: Mode::Codec, wasm: deflated, text: flopdy_codec::encode(&stream), bits: bits.clone(), figures: vec![], pngs: vec![] };
+        let container = build(&parts);
+        let page = build_page(OPEN, &container, true).unwrap();
+        let dir = tmp();
+        let f = |n: &str, d: &[u8]| {
+            std::fs::write(dir.join(n), d).unwrap();
+            dir.join(n).to_str().unwrap().to_string()
+        };
+        let table = flopdy_codec::bitmap::decode_to_bmp_table(&bits).unwrap();
+        run_node(&[OPEN_CHECK, "page", &f("open-2b.html", &page), &f("open-2b.container", &container), &f("open-2b.text", &stream), &f("open-2b.bmps", &table)]);
+    }
 }

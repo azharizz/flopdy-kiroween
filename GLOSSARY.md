@@ -30,3 +30,7 @@
 **Iteration** — one full pipeline design, built and measured end to end on both benchmark Disks.
 
 **Benchmark disks** — the two fixed test loads: Grade 6 Natural Sciences (photo-heavy) and Grade 10 Mathematics (formula-heavy), each filled in book order until full.
+
+**Container** — the one binary file part that holds a whole Pack of an Iteration 2 Disk: the text, the Formula pictures, the Figures and, for the Carried reader, the decoder. It is the whole of `DATA.FLP`, and the payload of `OPEN.HTM`.
+
+**Fine Section** — a Section made from a sub-section of a chapter (or from the text between sub-sections), instead of from the whole chapter.

@@ -128,7 +128,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 15.1_
   - Verify: `grep -q "file stem" formulas/README.md && grep -q "DATA.FLP" .kiro/steering/disk-budget.md && grep -q "open.html" .kiro/steering/structure.md && grep -q "open.html" scripts/disk-budget-check.sh && TMPDIR=$PWD/target/tmp cargo test -p flopdy formula_cache`
 
-- [ ] 13. Run the benchmark and write `docs/BENCHMARKS.md`
+- [x] 13. Run the benchmark and write `docs/BENCHMARKS.md`
   - Run, in this order, one command at a time with `RAYON_NUM_THREADS=2`, and keep each output:
     - `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1b baseline` and compare the four SHA-1 values with Iteration 1 (must be identical; also `sh scripts/baseline-guard.sh`).
     - `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it2a 2a`, then `.../out-it2b 2b`, then `.../out-it2c 2c`.

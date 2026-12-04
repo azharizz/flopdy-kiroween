@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 flopdy-codec = { path = "../codec" }
 base64 = "0.22"
-fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
+fatfs = { version = "0.3.6", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 imgref = "1"
 ravif = "0.11"

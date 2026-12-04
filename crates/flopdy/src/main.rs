@@ -1,1 +1,3 @@
+mod fat;
+
 fn main() {}

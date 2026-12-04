@@ -24,10 +24,10 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
     - _Requirements: 2.7, 2.8_
   - Verify: `cargo test -p flopdy-codec && cargo run -p flopdy-codec --release --example cm -- ../data/extracted/Gr6_NaturalSciences_Learner_Eng/OPS/xhtml/Grade-6/ll.xhtml`
 
-- [ ] 3. Fat_Writer
-  - [ ] 3.1 Tests first: empty image (2847/0), `A.TXT` 513 B + `I/0` 1 B = 4 clusters, 2848-cluster file error, size 1,474,560, boot-sector geometry and label, property 4, 5, 6 (model equals `fatfs`).
+- [x] 3. Fat_Writer
+  - [x] 3.1 Tests first: empty image (2847/0), `A.TXT` 513 B + `I/0` 1 B = 4 clusters, 2848-cluster file error, size 1,474,560, boot-sector geometry and label, property 4, 5, 6 (model equals `fatfs`).
     - _Requirements: 3.1 to 3.10, 3.13_
-  - [ ] 3.2 Implement `fat.rs` (`DiskFiles`, `clusters_needed`, `write_image`, `read_back`, `DiskStats`, `FatError`).
+  - [x] 3.2 Implement `fat.rs` (`DiskFiles`, `clusters_needed`, `write_image`, `read_back`, `DiskStats`, `FatError`).
   - Verify: `cargo test -p flopdy fat`
 
 - [ ] 4. Formula cache parser and printer

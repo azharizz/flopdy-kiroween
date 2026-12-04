@@ -85,10 +85,10 @@ pub fn read_back(image: &[u8]) -> Result<DiskFiles, FatError>; // for tests and 
 pub struct DiskStats { pub total_clusters: usize, pub used_clusters: usize }
 ```
 
-- Format options: FAT12, 512 B/sector, 1 sector/cluster, 2 FATs, 224 root entries, 2,880 sectors, media `0xF0`, 18 sectors/track, 2 heads, label `FLOPDY`, fixed volume id. `fatfs` is built with `default-features = false, features = ["std", "alloc"]` (no `chrono`, no LFN), using its null time provider, so the image has no clock input.
+- Format options: FAT12, 512 B/sector, 1 sector/cluster, 2 FATs, 224 root entries, 2,880 sectors, media `0xF0`, 18 sectors/track, 2 heads, label `FLOPDY`, fixed volume id. `fatfs` is built with `default-features = false, features = ["std"]` (no `chrono`, no `alloc`, so no LFN entries), using its null time provider, so the image has no clock input.
 - Write order is fixed: root files in the given order, then directory `I`, then pictures by ascending number.
 - `used_clusters = total_clusters − free_clusters` from `fs.stats()`, taken after the files are written and the file system is flushed.
-- Pure model `clusters_needed`: `Σ ceil(size/512)` over root files and pictures (0 for an empty file), plus the Picture_Dir clusters `ceil((n_pics + 2) · 32 / 512)` when `n_pics > 0` (the `.` and `..` entries share the first cluster; 16 entries per cluster), else 0. Tests assert the model equals `fatfs` for random sets, so the Packer can use the cheap model while packing and `write_image` re-verifies at the end.
+- Pure model `clusters_needed`: `Σ ceil(size/512)` over root files and pictures (0 for an empty file), plus the Picture_Dir clusters `ceil((n_pics + 2) · 32 / 512)` when `n_pics > 0` (the `.` and `..` entries share the first cluster; 16 entries per cluster), else 0. Found in task 3: `fatfs` with its `alloc` feature writes a long-name entry for every file, so every picture takes two entries and the directory grows one cluster per 8 pictures (about 400 KB lost on the Maths_Disk). The crate is therefore built with `features = ["std"]` only, which writes plain 8.3 entries. Tests assert the model equals `fatfs` for random sets, so the Packer can use the cheap model while packing and `write_image` re-verifies at the end.
 - If `clusters_needed > 2847`, `write_image` returns `FatError::DiskFull { needed, limit: 2847 }` before writing anything.
 - `fatfs` may limit entries in a subdirectory (FAT directories cap at 65,536 entries). The pictures per Disk stay far below this; the design records the cap and `write_image` returns an error if exceeded.
 

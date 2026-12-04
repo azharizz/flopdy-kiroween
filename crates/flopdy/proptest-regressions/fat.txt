@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 65e59415ea652744e768da58db4b00b9991dd6d436e8017204481af4f3cb5149 # shrinks to f = DiskFiles { root: [], pics: [(0, []), (1, []), (2, []), (3, []), (4, []), (5, []), (6, [])] }
+cc 8c53b7a7354763b8166b1ad2cd4a9c484fa38f5d298029d29cf2f9530c0bce67 # shrinks to f = DiskFiles { root: [], pics: [(0, []), (1, []), (2, []), (3, []), (4, []), (5, []), (6, []), (7, []), (8, []), (9, []), (10, []), (11, []), (12, []), (13, []), (14, []), (15, []), (16, []), (17, []), (18, []), (19, []), (20, []), (21, []), (22, []), (23, []), (24, []), (25, []), (26, []), (27, []), (28, []), (29, [])] }

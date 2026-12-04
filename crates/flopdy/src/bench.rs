@@ -254,4 +254,30 @@ mod tests {
         assert_eq!(c, 1);
         assert!(e.contains("Gr6_NaturalSciences_Learner_Eng"));
     }
+
+    /// Real output: needs `../data/out-it1` from a bench run. Run with `-- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_images_read_back() {
+        let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data/out-it1"));
+        for (name, budget) in [("science-r10", BUDGET_R10), ("science-r00", BUDGET_R00), ("maths-r10", BUDGET_R10), ("maths-r00", BUDGET_R00)] {
+            let img = std::fs::read(dir.join(format!("{name}.img"))).unwrap();
+            assert_eq!(img.len(), 1_474_560);
+            assert_eq!(&img[510..512], &[0x55, 0xAA], "boot signature");
+            let files = fat::read_back(&img).unwrap();
+            assert_eq!(files.root.len(), 1);
+            assert_eq!(files.root[0].0, "OPEN.HTM");
+            for (i, (n, b)) in files.pics.iter().enumerate() {
+                assert_eq!(*n as usize, i);
+                assert!(b.starts_with(b"\x89PNG") || b[4..12] == *b"ftypavif", "{name} I/{n}");
+            }
+            let st = fat::image_stats(&img).unwrap();
+            assert_eq!(st.used_clusters, fat::clusters_needed(&files));
+            assert!(st.used_clusters <= budget);
+            let html = String::from_utf8(files.root[0].1.clone()).unwrap();
+            let gz: usize = html.split("\"gz\":\"").skip(1).map(|r| r.find('"').unwrap()).sum();
+            eprintln!("{name}: open.htm {} B, reader {} B, text {gz} B", html.len(), html.len() - gz);
+            eprintln!("{name}: ok, {} pictures, {} clusters used", files.pics.len(), st.used_clusters);
+        }
+    }
 }

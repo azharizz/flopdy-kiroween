@@ -78,7 +78,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md`):
     - _Requirements: 10.2, 10.3, 10.5_
   - Verify: `cargo test -p reader-wasm && cargo build -p reader-wasm --target wasm32-unknown-unknown --release && wc -c target/wasm32-unknown-unknown/release/reader_wasm.wasm`
 
-- [ ] 11. Run the benchmark and write `docs/BENCHMARKS.md`
+- [x] 11. Run the benchmark and write `docs/BENCHMARKS.md`
   - Run `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1` twice (compare image hashes), check each image with the read-back checker, write the document.
   - _Requirements: 9.1, 9.11, 12.1 to 12.7_
   - Verify: `cargo run -p flopdy --release -- bench ../data/extracted ../data/out-it1 && shasum ../data/out-it1/*.img`

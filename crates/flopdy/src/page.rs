@@ -363,4 +363,80 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("smoke.html"), page).unwrap();
     }
+
+    // ---------- the real template and its Node checks ----------
+
+    const OPEN: &str = include_str!("../../../reader/open.html");
+
+    #[test]
+    fn page_real_template_builds() {
+        let with = String::from_utf8(build_page(OPEN, b"abc", true).unwrap()).unwrap();
+        let without = String::from_utf8(build_page(OPEN, b"abc", false).unwrap()).unwrap();
+        assert!(with.contains("WebAssembly"));
+        assert!(!without.contains("WebAssembly"), "the Carried_Block must be gone for 2a");
+        for p in [&with, &without] {
+            assert!(!p.contains("/*@") && !p.contains("@KEY@") && !p.contains("@PAYLOAD@"));
+        }
+        assert!(without.len() + 400 < with.len());
+    }
+
+    fn tmp() -> std::path::PathBuf {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Runs a Node script. A missing `node` fails the test unless `FLOPDY_SKIP_NODE=1`.
+    pub(crate) fn run_node(args: &[&str]) {
+        match std::process::Command::new("node").args(args).output() {
+            Ok(o) => assert!(
+                o.status.success(),
+                "node {args:?} failed:\n{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if std::env::var("FLOPDY_SKIP_NODE").as_deref() == Ok("1") {
+                    eprintln!("note: node is not installed; this check was skipped (FLOPDY_SKIP_NODE=1)");
+                } else {
+                    panic!("node is not installed: install it, or set FLOPDY_SKIP_NODE=1 to skip the JavaScript checks");
+                }
+            }
+            Err(e) => panic!("cannot run node: {e}"),
+        }
+    }
+
+    const OPEN_CHECK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/open_check.js");
+
+    #[test]
+    fn open_check_template_in_node() {
+        let table: Vec<String> = (0..=255u8).map(|b| byte_to_char(b).to_string()).collect();
+        let json = tmp().join("cp1252.json");
+        std::fs::write(&json, format!("[{}]", table.join(","))).unwrap();
+        run_node(&[OPEN_CHECK, "template", json.to_str().unwrap()]);
+    }
+
+    #[test]
+    fn open_check_built_gzip_page_in_node() {
+        use crate::container::{build, build_text_stream, Mode, Parts, Ref, StreamSection};
+        let m = '\u{FFFC}';
+        let text1 = format!("Words {m} and {m} and {m}\n\nsecond paragraph </script> `x` ${{y}}");
+        let text2 = "Plain second section, caf\u{e9} \u{2014} done.";
+        let stream = build_text_stream(&[
+            StreamSection { title: "Book \u{b7} one", text: &text1, refs: vec![Ref::Figure(0), Ref::FormulaPic { id: 0, block: false }, Ref::FormulaText { latex: r"\frac{1}{2}".into(), block: true }] },
+            StreamSection { title: "Two", text: text2, refs: vec![] },
+        ])
+        .unwrap();
+        let mut gz = Vec::new();
+        zopfli::compress(zopfli::Options::default(), zopfli::Format::Gzip, &stream[..], &mut gz).unwrap();
+        let parts = Parts { mode: Mode::Browser, wasm: vec![], text: gz, bits: vec![], figures: vec![vec![1, 2, 3]], pngs: vec![vec![4, 5]] };
+        let container = build(&parts);
+        let page = build_page(OPEN, &container, false).unwrap();
+        let dir = tmp();
+        std::fs::write(dir.join("open-2a.html"), page).unwrap();
+        std::fs::write(dir.join("open-2a.container"), &container).unwrap();
+        std::fs::write(dir.join("open-2a.text"), &stream).unwrap();
+        let f = |n: &str| dir.join(n).to_str().unwrap().to_string();
+        run_node(&[OPEN_CHECK, "page", &f("open-2a.html"), &f("open-2a.container"), &f("open-2a.text")]);
+    }
 }

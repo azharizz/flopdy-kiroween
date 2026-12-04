@@ -568,3 +568,11 @@ The Iteration 1 Codec (`FCM1`) missed the 0.75 gate on the Text_Stream (first ~4
 | + second mixer weight set chosen by match length, averaged | **86,338** | **62,986** |
 
 Result: Science 0.708, Maths 0.640 (gzip is zopfli, default 15 iterations). Rejected after trying: counter limit 15 and mixer rate 5 (both slightly worse). Cost: tables take 8 x 2^22 x 2 bytes = 64 MB of memory in the decoder (was 12 MB); encoding 480 KB takes under a second natively. Task 13 re-measures on the real 10% Pack text and records native peak memory. The Iteration 1 Properties 1 to 3 pass unchanged; the golden constants of `tests/golden.rs` were taken again for `FCM2`; the baseline does not use the Codec and its images are identical.
+
+#### Implementation notes: task 7 (Open_Template)
+
+- `reader/open.html` is 10,125 bytes (report line, no limit). It uses `@KEY@` and `@PAYLOAD@` once each. The page exports its functions (`openPayload`, `parseContainer`, `decodeText`, `formulaPics`, `sections`, `refs`, `mathml`, `P`, `K`, `carried`) under `typeof module !== "undefined"`; Node runs the script text of a page decoded as windows-1252.
+- Math_Renderer: a run of digits is one `<mn>`; `.` or `,` joins it only when a digit follows (so `x_1, x_2` keeps its comma as an operator). Minus is U+2212, `'` is U+2032, all written as numeric character references so the page stays ASCII. `\sqrt[n]{x}` is `<mroot>`; a string with `&` or `\\` is an `<mtable>`.
+- MathML support is tested at run time (an `<mspace>` of 23 px must measure 20 px or more); the page falls back to the raw LaTeX in `<code>` when it does not, or when `mathml` throws.
+- The `open_check.js` template mode checks the Rust `byte_to_char` table against `TextDecoder("windows-1252")`, the Math_Renderer verdicts on `latex_cases.tsv` and all 250 cache lines (well-formed output), and Text_Stream splitting. Page mode is run on a built `2a` page (task 7) and on every `OPEN.HTM` of the bench images (task 11.3).
+- `mathcheck` is a `flopdy` example (task 7.3). A headless Chrome screenshot of its page for the first 42 readings looks right (fractions, roots, overlines, dots, sets); the by-eye check of all 250 stays PENDING HUMAN.

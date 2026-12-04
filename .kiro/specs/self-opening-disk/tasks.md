@@ -77,7 +77,7 @@ Notes where the spec was unclear (chosen closest to `docs/RESEARCH.md` §6.2, §
     - _Requirements: 11.1, 11.2, 11.6_
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy img_ && sh scripts/baseline-guard.sh`
 
-- [ ] 7. Open_Template and Node tests
+- [x] 7. Open_Template and Node tests
   - [ ] 7.1 Tests first: `crates/flopdy/tests/open_template.rs` (functions `open_template_*`: no `http://` or `https://`, `@KEY@` and `@PAYLOAD@` once, marker pairs, ASCII) and `crates/flopdy/tests/open_check.js` (cp1252 table equals `TextDecoder("windows-1252")` for 256 bytes; `openPayload` on a built page; `parseContainer`; `sections`; `mathml` over `latex_cases.tsv` and the cache with the same verdicts as Rust; well-formed output; `2a` decode with `DecompressionStream("gzip")`). The Rust wrapper test fails when `node` is missing unless `FLOPDY_SKIP_NODE=1`.
     - _Requirements: 6.1, 6.2, 6.3, 10.6, 10.7, 5.6_
   - [ ] 7.2 Write `reader/open.html`: styles, nav (`<book> · <stem>` titles as the Packer writes them), `openPayload`, `parseContainer`, `decodeText`, `formulaPics`, `sections`, `show` (text nodes only, `data:` URLs, MathML for `x`/`X`, raw LaTeX in `<code>` when MathML is unsupported or `mathml` throws), error messages that name the minimum browsers, Carried_Block (WASM start, Codec text, `decode_bitmaps` table), Math_Block. Export functions under `typeof module !== "undefined"`.

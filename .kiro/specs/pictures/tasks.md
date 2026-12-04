@@ -15,8 +15,8 @@ Do not touch `.kiro/agents/flopdy-builder.json` or its `.bak`, `reader/builtin.h
   - [x] 2.1 `img::encode_avif3` (avifenc, fallback ravif, cache), `figure_art` (Drawing or AVIF, cached), `split_avif`, header stream build and parse; `PictureSource::art`. Tests (`img_avif_`): split on a made-up box file and on a real small file, header stream round trip, cache hit.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy img_avif_ && sh scripts/baseline-guard.sh`
 
-- [ ] 3. Carried reader, `3b`, `3c`
-  - [ ] 3.1 Container mode 2 (tests first, `container_` names), pipelines `3b`, `3c` in `pack.rs`, wasm exports, `reader/open3.html`, rebuild `reader/reader.wasm`, `read.rs` for mode 2, Node check of the template and of the real wasm on a small Pack.
+- [x] 3. Carried reader, `3b`, `3c`
+  - [x] 3.1 Container mode 2 (tests first, `container_` names), pipelines `3b`, `3c` in `pack.rs`, wasm exports, `reader/open3.html`, rebuild `reader/reader.wasm`, `read.rs` for mode 2, Node check of the template and of the real wasm on a small Pack.
   - Verify: `TMPDIR=$PWD/target/tmp cargo test -p flopdy container_ && TMPDIR=$PWD/target/tmp cargo test -p flopdy pack_3 && TMPDIR=$PWD/target/tmp cargo test -p flopdy read_ && TMPDIR=$PWD/target/tmp cargo test -p reader-wasm && sh scripts/baseline-guard.sh`
 
 - [ ] 4. Bench and docs

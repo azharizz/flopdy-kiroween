@@ -10,16 +10,17 @@ use rayon::prelude::*;
 
 use crate::container::{self, Mode, Parts, Ref, StreamError, StreamSection};
 use crate::fat::{self, DiskFiles, FatError, CLUSTER};
-use crate::img::{self, ImgError, PictureSource};
+use crate::img::{self, FigureArt, ImgError, PictureSource};
 use crate::ingest::{PictureKind, PictureRef, Section};
 use crate::latex;
 use crate::page::{self, PageError};
 use flopdy_codec::bitmap::{self, Bitmap};
+use flopdy_codec::drawing;
 
 pub const BUDGET_R10: usize = 2562;
 pub const BUDGET_R00: usize = 2847;
 pub const PLACEHOLDER: &str = "/*FLOPDY:DATA*/null";
-pub const PIPELINES: &[&str] = &["baseline", "2a", "2b", "2c"];
+pub const PIPELINES: &[&str] = &["baseline", "2a", "2b", "2c", "3b", "3c"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
@@ -66,6 +67,9 @@ pub struct Pack {
     /// Codec and zopfli sizes of the final Text_Stream (`2b`, `2c`).
     pub codec_bytes: Option<usize>,
     pub zopfli_bytes: Option<usize>,
+    /// Iteration 3 (`3b`, `3c`): distinct Figures stored as Drawings, and the Codec size of the Header stream.
+    pub drawings: usize,
+    pub header_bytes: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -271,6 +275,8 @@ pub fn baseline(
         payload_bytes: 0,
         codec_bytes: None,
         zopfli_bytes: None,
+        drawings: 0,
+        header_bytes: 0,
     })
 }
 
@@ -280,8 +286,12 @@ pub struct Assets<'a> {
     pub builtin_template: &'a str,
     /// `reader/open.html` (`2a`, `2b`).
     pub open_template: &'a str,
-    /// `reader/reader.wasm` (`2b`).
+    /// `reader/open3.html` (`3b`).
+    pub open3_template: &'a str,
+    /// `reader/reader-it2.wasm`, the frozen Iteration 2 decoder (`2b`: its pages must not change).
     pub reader_wasm: &'a [u8],
+    /// `reader/reader.wasm`, the current decoder with the incremental streams (`3b`).
+    pub reader3_wasm: &'a [u8],
     /// Formula cache: picture file stem to LaTeX. Looked up only, never iterated for output.
     pub formulas: &'a HashMap<String, String>,
 }
@@ -291,6 +301,22 @@ enum Kind {
     A,
     B,
     C,
+    /// Iteration 3: Drawings and split AVIF, carried reader.
+    B3,
+    /// Iteration 3: Drawings and split AVIF, `DATA.FLP`.
+    C3,
+}
+
+impl Kind {
+    fn pictures(self) -> bool {
+        matches!(self, Kind::B3 | Kind::C3)
+    }
+    fn carried(self) -> bool {
+        matches!(self, Kind::B | Kind::B3)
+    }
+    fn installed(self) -> bool {
+        matches!(self, Kind::C | Kind::C3)
+    }
 }
 
 /// The LaTeX of a Formula picture when it is carried as text: its file stem is in
@@ -311,6 +337,7 @@ fn zopfli_bytes(data: &[u8], format: zopfli::Format) -> Vec<u8> {
 #[derive(Default)]
 struct Memo {
     figs: HashMap<String, Vec<u8>>,
+    arts: HashMap<String, FigureArt>,
     bits: HashMap<String, Bitmap>,
     pngs: HashMap<String, Vec<u8>>,
 }
@@ -318,12 +345,17 @@ struct Memo {
 impl Memo {
     fn prepare(&mut self, sections: &[Section], enc: &dyn PictureSource, assets: &Assets, kind: Kind) -> Result<(), PackError> {
         let mut seen = std::collections::HashSet::new();
-        let (mut figs, mut pics) = (Vec::new(), Vec::new());
+        let (mut figs, mut arts, mut pics) = (Vec::new(), Vec::new(), Vec::new());
         for p in sections.iter().flat_map(|s| &s.pictures) {
             if !seen.insert(p.key.as_str()) {
                 continue;
             }
             match p.kind {
+                PictureKind::Figure if kind.pictures() => {
+                    if !self.arts.contains_key(&p.key) {
+                        arts.push(p)
+                    }
+                }
                 PictureKind::Figure if !self.figs.contains_key(&p.key) => figs.push(p),
                 PictureKind::Formula if formula_text(assets, p).is_none() && !self.bits.contains_key(&p.key) => pics.push(p),
                 _ => {}
@@ -332,6 +364,10 @@ impl Memo {
         let fig_bytes: Vec<Vec<u8>> = figs.par_iter().map(|p| enc.figure(&p.path)).collect::<Result<_, _>>()?;
         for (p, b) in figs.iter().zip(fig_bytes) {
             self.figs.insert(p.key.clone(), b);
+        }
+        let art_made: Vec<FigureArt> = arts.par_iter().map(|p| enc.art(&p.path)).collect::<Result<_, _>>()?;
+        for (p, a) in arts.iter().zip(art_made) {
+            self.arts.insert(p.key.clone(), a);
         }
         let made: Vec<(Bitmap, Option<Vec<u8>>)> = pics
             .par_iter()
@@ -363,6 +399,8 @@ struct Built {
     formulas_text: usize,
     distinct_latex: usize,
     stream: Vec<u8>,
+    drawings: usize,
+    header_b: usize,
 }
 
 fn display_title(s: &Section) -> String {
@@ -401,7 +439,12 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
                     st.figures += 1;
                     let n = *fig_ids.entry(p.key.as_str()).or_insert_with(|| {
                         fig_order.push(p.key.as_str());
-                        st.figure_bytes += memo.figs[&p.key].len();
+                        st.figure_bytes += match memo.arts.get(&p.key) {
+                            // Picture data only; a Drawing has no stand-alone size in the shared stream
+                            Some(FigureArt::Avif(f)) => f.len() - img::avif_header_len(f).min(f.len() - 1),
+                            Some(FigureArt::Drawing(_)) => 0,
+                            None => memo.figs[&p.key].len(),
+                        };
                         fig_order.len() as u32 - 1
                     });
                     refs.push(Ref::Figure(n));
@@ -448,12 +491,37 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
         let list: Vec<Bitmap> = pic_order.iter().map(|k| memo.bits[*k].clone()).collect();
         (bitmap::encode(&list), Vec::new())
     };
-    let figures: Vec<Vec<u8>> = fig_order.iter().map(|k| memo.figs[*k].clone()).collect();
-    let figures_b: usize = figures.iter().map(Vec::len).sum();
+    let (mut figures, mut drawn, mut heads): (Vec<Vec<u8>>, Vec<drawing::Drawing>, Vec<&[u8]>) = (Vec::new(), Vec::new(), Vec::new());
+    for k in &fig_order {
+        match memo.arts.get(*k) {
+            // an AVIF always keeps at least one byte of Picture data: length 0 means "a Drawing"
+            Some(FigureArt::Avif(f)) => {
+                let h = img::avif_header_len(f).min(f.len().saturating_sub(1));
+                heads.push(&f[..h]);
+                figures.push(f[h..].to_vec());
+            }
+            Some(FigureArt::Drawing(d)) => {
+                drawn.push(d.clone());
+                figures.push(Vec::new());
+            }
+            None => figures.push(memo.figs[*k].clone()),
+        }
+    }
+    let drawings_stream = if drawn.is_empty() { Vec::new() } else { drawing::encode(&drawn) };
+    let headers_stream = if heads.is_empty() { Vec::new() } else { flopdy_codec::encode(&img::header_stream(&heads)) };
+    let figures_b: usize = figures.iter().map(Vec::len).sum::<usize>() + drawings_stream.len() + headers_stream.len();
     let formulas_b = if kind == Kind::A { pngs.iter().map(Vec::len).sum() } else { bits.len() };
     let parts = Parts {
-        mode: if kind == Kind::A { Mode::Browser } else { Mode::Codec },
-        wasm: if kind == Kind::B { wasm.to_vec() } else { Vec::new() },
+        drawings: drawings_stream.clone(),
+        headers: headers_stream.clone(),
+        mode: if kind == Kind::A {
+            Mode::Browser
+        } else if kind.pictures() {
+            Mode::Pictures
+        } else {
+            Mode::Codec
+        },
+        wasm: if kind.carried() { wasm.to_vec() } else { Vec::new() },
         text: text.clone(),
         bits,
         figures,
@@ -461,10 +529,11 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
     };
     let container = container::build(&parts);
     let payload = container.len();
-    let (file, key, overhead) = if kind == Kind::C {
+    let (file, key, overhead) = if kind.installed() {
         (container, None, 0)
     } else {
-        let (page, key, overhead) = page::build_page_stats(assets.open_template, &container, kind == Kind::B)?;
+        let template = if kind.pictures() { assets.open3_template } else { assets.open_template };
+        let (page, key, overhead) = page::build_page_stats(template, &container, kind.carried())?;
         (page, Some(key), overhead)
     };
     Ok(Built {
@@ -478,6 +547,8 @@ fn build(kind: Kind, sections: &[Section], memo: &Memo, assets: &Assets, wasm: &
         formulas_text,
         distinct_latex: latex_set.len(),
         stream,
+        drawings: drawn.len(),
+        header_b: headers_stream.len(),
         file,
     })
 }
@@ -512,7 +583,7 @@ fn single_file(
     assets: &Assets,
     budget: Budget,
 ) -> Result<Pack, PackError> {
-    let wasm = if kind == Kind::B { zopfli_bytes(assets.reader_wasm, zopfli::Format::Deflate) } else { Vec::new() };
+    let wasm = if kind.carried() { zopfli_bytes(if kind.pictures() { assets.reader3_wasm } else { assets.reader_wasm }, zopfli::Format::Deflate) } else { Vec::new() };
     let mut memo = Memo::default();
     let mut built: HashMap<usize, Built> = HashMap::new();
     let mut fits = |k: usize, memo: &mut Memo| -> Result<bool, PackError> {
@@ -527,7 +598,7 @@ fn single_file(
     }
     let lo = prefix_search(sections.len(), |k| fits(k, &mut memo))?;
     let b = built.remove(&lo).expect("built by fits");
-    let name = if kind == Kind::C { "DATA.FLP" } else { "OPEN.HTM" };
+    let name = if kind.installed() { "DATA.FLP" } else { "OPEN.HTM" };
     let files = DiskFiles { root: vec![(name.to_string(), b.file.clone())], pics: vec![] };
     let (codec_bytes, zopfli_len) = if kind == Kind::A {
         (None, None)
@@ -550,6 +621,8 @@ fn single_file(
         payload_bytes: b.payload,
         codec_bytes,
         zopfli_bytes: zopfli_len,
+        drawings: b.drawings,
+        header_bytes: b.header_b,
     })
 }
 
@@ -566,6 +639,8 @@ pub fn run(
         "2a" => single_file(Kind::A, sections, enc, assets, budget)?,
         "2b" => single_file(Kind::B, sections, enc, assets, budget)?,
         "2c" => single_file(Kind::C, sections, enc, assets, budget)?,
+        "3b" => single_file(Kind::B3, sections, enc, assets, budget)?,
+        "3c" => single_file(Kind::C3, sections, enc, assets, budget)?,
         other => {
             return Err(PackError::UnknownPipeline {
                 given: other.to_string(),
@@ -795,6 +870,7 @@ mod tests {
     // ---------- Iteration 2: pipelines 2a, 2b, 2c ----------
 
     const OPEN: &str = include_str!("../../../reader/open.html");
+    const OPEN3: &str = include_str!("../../../reader/open3.html");
     const KINDS: [(&str, Kind); 3] = [("2a", Kind::A), ("2b", Kind::B), ("2c", Kind::C)];
 
     fn fake_wasm() -> Vec<u8> {
@@ -811,7 +887,7 @@ mod tests {
     fn assets(formulas: &HashMap<String, String>) -> Assets<'_> {
         // the wasm is leaked once: the tests need a `&'static`-like slice for a few bytes
         static WASM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        Assets { builtin_template: TEMPLATE, open_template: OPEN, reader_wasm: WASM.get_or_init(fake_wasm), formulas }
+        Assets { builtin_template: TEMPLATE, open_template: OPEN, open3_template: OPEN3, reader_wasm: WASM.get_or_init(fake_wasm), reader3_wasm: WASM.get_or_init(fake_wasm), formulas }
     }
 
     /// Sections whose text has one U+FFFC marker per picture.
@@ -830,7 +906,7 @@ mod tests {
     }
 
     fn container_of(kind: Kind, file: &[u8]) -> Parts {
-        container::parse(&if kind == Kind::C { file.to_vec() } else { page::read_payload(file) }).unwrap()
+        container::parse(&if kind.installed() { file.to_vec() } else { page::read_payload(file) }).unwrap()
     }
 
     /// Properties 12 and requirements 3.7, 3.8, 4.7: the carried words and pictures are the ingested ones.
@@ -1061,5 +1137,119 @@ mod tests {
         let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "c0a18247803ce17cd8f952577f6cd48188f737807e9d096fd3e638d86f166980");
         assert_eq!(pack.used_clusters, fat::clusters_needed(&pack.files));
+    }
+
+    // ---------- Iteration 3: pipelines 3b, 3c ----------
+
+    /// Figures p0, p4, p8 are Drawings; the others are AVIF files with a real box layout.
+    struct Fake3(Fake);
+    impl Fake3 {
+        fn avif(p: &Path) -> Vec<u8> {
+            let s: usize = p.to_string_lossy().bytes().map(|b| b as usize).sum();
+            let boxed = |k: &[u8; 4], n: usize, fill: u8| {
+                let mut v = ((n + 8) as u32).to_be_bytes().to_vec();
+                v.extend_from_slice(k);
+                v.resize(n + 8, fill);
+                v
+            };
+            [boxed(b"ftyp", 4, b'a'), boxed(b"meta", 40, 7), boxed(b"mdat", 30 + s % 200, (s % 250) as u8 + 1)].concat()
+        }
+        fn drawing(p: &Path) -> drawing::Drawing {
+            let s: usize = p.to_string_lossy().bytes().map(|b| b as usize).sum();
+            let (w, h) = (20 + s % 7, 12);
+            drawing::Drawing { w, h, palette: vec![[255, 255, 255], [0, 0, 0]], px: (0..w * h).map(|i| ((i + s) % 5 == 0) as u8).collect() }
+        }
+    }
+    impl PictureSource for Fake3 {
+        fn figure(&self, p: &Path) -> Result<Vec<u8>, ImgError> {
+            Ok(Fake3::avif(p))
+        }
+        fn art(&self, p: &Path) -> Result<FigureArt, ImgError> {
+            let n: u8 = p.to_string_lossy().trim_start_matches('p').parse().unwrap();
+            Ok(if n % 4 == 0 { FigureArt::Drawing(Fake3::drawing(p)) } else { FigureArt::Avif(Fake3::avif(p)) })
+        }
+        fn formula(&self, p: &Path) -> Result<Vec<u8>, ImgError> {
+            self.0.formula(p)
+        }
+        fn bitmap(&self, p: &Path) -> Result<Bitmap, ImgError> {
+            self.0.bitmap(p)
+        }
+    }
+
+    #[test]
+    fn pack_3_carries_drawings_and_split_avif() {
+        let secs: Vec<Section> = vec![
+            marked(0, "one two", vec![pic(0, PictureKind::Figure, true), pic(2, PictureKind::Figure, true), pic(1, PictureKind::Formula, true)]),
+            marked(1, "three", vec![pic(4, PictureKind::Figure, true), pic(2, PictureKind::Figure, true), pic(6, PictureKind::Figure, true)]),
+        ];
+        let formulas = HashMap::new();
+        for (name, kind) in [("3b", Kind::B3), ("3c", Kind::C3)] {
+            let pack = run(name, &secs, &Fake3(Fake::new()), &assets(&formulas), big()).unwrap();
+            let parts = container_of(kind, &pack.files.root[0].1);
+            assert_eq!(parts.mode, Mode::Pictures);
+            assert_eq!(parts.wasm.is_empty(), kind == Kind::C3);
+            assert_eq!(pack.files.root[0].0, if kind == Kind::C3 { "DATA.FLP" } else { "OPEN.HTM" });
+            // figures in first-use order: p0 (Drawing), p2, p4 (Drawing), p6
+            assert_eq!(parts.figures.iter().map(|f| f.is_empty()).collect::<Vec<_>>(), [true, false, true, false]);
+            let drawn = drawing::decode(&parts.drawings).unwrap();
+            assert_eq!(drawn, vec![Fake3::drawing(Path::new("p0")), Fake3::drawing(Path::new("p4"))]);
+            let heads = flopdy_codec::decode(&parts.headers).unwrap();
+            let heads = img::split_header_stream(&heads).unwrap();
+            assert_eq!(heads.len(), 2);
+            for (h, data, name) in [(heads[0], &parts.figures[1], "p2"), (heads[1], &parts.figures[3], "p6")] {
+                assert_eq!([h, &data[..]].concat(), Fake3::avif(Path::new(name)), "header and Picture data join to the file");
+            }
+            assert_eq!((pack.drawings, pack.header_bytes), (2, parts.headers.len()));
+            let text = flopdy_codec::decode(&parts.text).unwrap();
+            let got = container::split_text_stream(&text).unwrap();
+            for ((_, body), s) in got.iter().zip(&secs) {
+                assert_eq!(container::parse_refs(body).unwrap().0, s.text, "wording must be exact");
+            }
+        }
+    }
+
+    #[test]
+    fn pack_3_respects_the_budget_and_stops_at_the_first_miss() {
+        let secs: Vec<Section> = (0..12)
+            .map(|i| marked(i, &(0..300 + i * 7).map(|k| format!("w{} ", (k * 7919 + i * 31) % 9973)).collect::<String>(), vec![pic(i as u8 * 2, PictureKind::Figure, true)]))
+            .collect();
+        let f = HashMap::new();
+        let all = run("3c", &secs, &Fake3(Fake::new()), &assets(&f), big()).unwrap();
+        let tight = Budget { clusters: all.used_clusters - 3 };
+        let p = run("3c", &secs, &Fake3(Fake::new()), &assets(&f), tight).unwrap();
+        assert!(p.used_clusters <= tight.clusters && p.sections.len() < secs.len());
+        let more = run("3c", &secs[..=p.sections.len()], &Fake3(Fake::new()), &assets(&f), big()).unwrap();
+        assert!(more.used_clusters > tight.clusters);
+    }
+
+    #[test]
+    fn pack_3_open3_page_in_node_with_the_real_wasm() {
+        let wasm = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../reader/reader.wasm")).unwrap();
+        let formulas = HashMap::new();
+        let secs: Vec<Section> = vec![
+            marked(0, "one two", vec![pic(0, PictureKind::Figure, true), pic(2, PictureKind::Figure, true), pic(1, PictureKind::Formula, true)]),
+            marked(1, "three", vec![pic(4, PictureKind::Figure, true), pic(6, PictureKind::Figure, true), pic(3, PictureKind::Formula, false)]),
+        ];
+        let a = Assets { reader3_wasm: &wasm, ..assets(&formulas) };
+        let pack = run("3b", &secs, &Fake3(Fake::new()), &a, big()).unwrap();
+        let page = &pack.files.root[0].1;
+        let parts = container_of(Kind::B3, page);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/open3-check");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("text.bin"), flopdy_codec::decode(&parts.text).unwrap()).unwrap();
+        let mut drawn = drawing::decode(&parts.drawings).unwrap().into_iter();
+        let heads = img::split_header_stream(&flopdy_codec::decode(&parts.headers).unwrap()).unwrap().into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>();
+        let mut heads = heads.into_iter();
+        for (i, f) in parts.figures.iter().enumerate() {
+            let file = if f.is_empty() { drawing::to_bmp(&drawn.next().unwrap()) } else { [heads.next().unwrap(), f.clone()].concat() };
+            std::fs::write(dir.join(format!("F{i}")), file).unwrap();
+        }
+        for (i, b) in bitmap::decode(&parts.bits).unwrap().iter().enumerate() {
+            std::fs::write(dir.join(format!("P{i}")), bitmap::to_bmp(b)).unwrap();
+        }
+        let html = dir.join("page.html");
+        std::fs::write(&html, page).unwrap();
+        page::run_node(&[concat!(env!("CARGO_MANIFEST_DIR"), "/tests/open3_check.js"), html.to_str().unwrap(), dir.to_str().unwrap()]);
     }
 }

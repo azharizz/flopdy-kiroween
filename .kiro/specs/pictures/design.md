@@ -44,6 +44,14 @@ A copy of `open.html` with: mode 2 container parsing; one WASM instance per stre
 
 `flopdy read` on a mode 2 file decodes everything natively and writes a Browser-mode page with `open3.html` (Drawings as BMP, joined AVIF).
 
+## Implementation notes
+
+- `reader/reader.wasm` is rebuilt (42,901 bytes raw, was 32,097). `2b` pages must not change, so `2b` keeps embedding `reader/reader-it2.wasm`, a frozen copy of the Iteration 2 decoder (`Assets::reader_wasm`); `3b` embeds `reader/reader.wasm` (`Assets::reader3_wasm`). Both have `decode` and `decode_bitmaps`.
+- The Prefix_Search of `3b`/`3c` builds the Drawing stream again for every probe (the model is 80 MB and is allocated each time). Measured in BENCHMARKS.
+- A Figure with a mode 2 Container length of 0 is a Drawing, so an AVIF always keeps at least one byte of Picture data (`min(len - 1)` when a file has no `mdat`).
+- `SectionStat.figure_bytes` of `3b`/`3c` counts AVIF Picture data only; Drawings have no stand-alone size in a shared stream. The Pack totals (`figures_bytes`, `drawings`, `header_bytes`) are exact.
+- The page decodes Formula bitmaps, Drawings and AVIF joins as three chains of about 12 ms slices; a picture a Section needs before its turn shows a placeholder and is filled in when it arrives (the order is book order, not "what is on the screen").
+
 ## Decisions
 
 | Choice | Why |

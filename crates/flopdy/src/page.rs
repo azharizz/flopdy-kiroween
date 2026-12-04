@@ -463,7 +463,7 @@ mod tests {
         .unwrap();
         let mut gz = Vec::new();
         zopfli::compress(zopfli::Options::default(), zopfli::Format::Gzip, &stream[..], &mut gz).unwrap();
-        let parts = Parts { mode: Mode::Browser, wasm: vec![], text: gz, bits: vec![], figures: vec![vec![1, 2, 3]], pngs: vec![vec![4, 5]] };
+        let parts = Parts { drawings: vec![], headers: vec![], mode: Mode::Browser, wasm: vec![], text: gz, bits: vec![], figures: vec![vec![1, 2, 3]], pngs: vec![vec![4, 5]] };
         let container = build(&parts);
         let page = build_page(OPEN, &container, false).unwrap();
         let dir = tmp();
@@ -517,7 +517,7 @@ mod tests {
         let wasm = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../reader/reader.wasm")).unwrap();
         let mut deflated = Vec::new();
         zopfli::compress(zopfli::Options::default(), zopfli::Format::Deflate, &wasm[..], &mut deflated).unwrap();
-        let parts = Parts { mode: Mode::Codec, wasm: deflated, text: flopdy_codec::encode(&stream), bits: bits.clone(), figures: vec![], pngs: vec![] };
+        let parts = Parts { drawings: vec![], headers: vec![], mode: Mode::Codec, wasm: deflated, text: flopdy_codec::encode(&stream), bits: bits.clone(), figures: vec![], pngs: vec![] };
         let container = build(&parts);
         let page = build_page(OPEN, &container, true).unwrap();
         let dir = tmp();

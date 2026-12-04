@@ -1,0 +1,252 @@
+<!doctype html><html lang=en><meta charset=windows-1252><meta name=viewport content="width=device-width,initial-scale=1"><title>Flopdy</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.55 Georgia,serif;color:#222;background:#fff;display:flex;height:100vh}
+nav{width:18em;max-width:40%;overflow:auto;border-right:1px solid #bbb;padding:.5em;background:#f4f4f4;font:14px/1.35 system-ui,sans-serif;flex:none}
+nav button{display:block;width:100%;text-align:left;border:0;background:none;padding:.4em .5em;font:inherit;cursor:pointer;border-radius:4px}
+nav button:hover{background:#e2e2e2}
+nav button[aria-current=true]{background:#cfe0ff}
+main{flex:1;overflow:auto;padding:1em 1.5em}
+main p{max-width:42em}
+h2{font-family:system-ui,sans-serif;line-height:1.25}
+img{max-width:100%;height:auto}
+img.f{display:block;margin:.6em auto}
+img.m{vertical-align:middle}
+img.M{display:block;margin:.6em 0}
+div.x{margin:.6em 0}
+.err{color:#900;border:1px solid #900;padding:.5em;max-width:42em}
+.miss{display:inline-block;border:1px dashed #900;color:#900;padding:0 .3em;font-size:.85em}
+</style>
+<nav id=n>Opening disk&hellip;</nav><main id=m></main>
+<script>
+const K=@KEY@,P=`@PAYLOAD@`,T=new TextDecoder("windows-1252");
+/*@MATH*/
+function mathml(src,block){
+let i=0,d=0;
+const AMP={},NL={},bad=w=>{throw new Error("LaTeX "+w+" at "+i)};
+const SIMPLE={__proto__:null,ldots:"<mo>&#x2026;</mo>",pi:"<mi>&#x3C0;</mi>",approx:"<mo>&#x2248;</mo>",ne:"<mo>&#x2260;</mo>",therefore:"<mo>&#x2234;</mo>"};
+const BB={N:"&#x2115;",Z:"&#x2124;",Q:"&#x211A;",R:"&#x211D;"};
+const OP={"-":"&#x2212;","<":"&lt;","'":"&#x2032;"};
+const alnum=c=>c!==undefined&&/^[A-Za-z0-9]$/.test(c),digit=c=>c!==undefined&&c>="0"&&c<="9";
+const row=a=>a.filter(x=>typeof x=="string").join("");
+const wrap=(b,s,p)=>s!==null&&p!==null?"<msubsup>"+b+s+p+"</msubsup>":p!==null?"<msup>"+b+p+"</msup>":s!==null?"<msub>"+b+s+"</msub>":b;
+function enter(){if(++d>8)bad("nested too deep")}
+function items(stop){
+const out=[];
+for(;;){
+const c=src[i];
+if(c===undefined){if(stop)bad("is unbalanced");return out}
+if(c==="}"){if(stop===1)return out;bad("is unbalanced")}
+if(c==="]"&&stop===2)return out;
+if(c==="&"){i++;out.push(AMP);continue}
+if(c==="\\"&&src[i+1]==="\\"){i+=2;out.push(NL);continue}
+let b=atom(true),s=null,p=null;
+while(src[i]==="^"||src[i]==="_"){
+const up=src[i++]==="^",x=arg();
+if(up?p!==null:s!==null){b=wrap(b,s,p);s=p=null}
+if(up)p=x;else s=x}
+out.push(wrap(b,s,p))}}
+function group(){
+if(src[i]!=="{")bad("needs {");
+i++;enter();
+const r="<mrow>"+row(items(1))+"</mrow>";
+i++;d--;return r}
+function arg(){
+if(src[i]==="{")return group();
+if(src[i]===undefined)bad("needs an argument");
+return atom(false)}
+function atom(full){
+const c=src[i];
+if(c===undefined)bad("ends early");
+if(digit(c)){
+let s=c;i++;
+while(digit(src[i])||((src[i]==="."||src[i]===",")&&digit(src[i+1])))s+=src[i++];
+return"<mn>"+s+"</mn>"}
+if(alnum(c)){i++;return"<mi>"+c+"</mi>"}
+if(c===" "){i++;return""}
+if(",.;+-=<()[]|'".indexOf(c)>=0){i++;return"<mo>"+(OP[c]||c)+"</mo>"}
+if(c!=="\\")bad("has a character outside the subset");
+i++;
+const e=src[i];
+if(e===","){i++;return'<mspace width="0.17em"/>'}
+if(e==="{"||e==="}"){i++;return"<mo>"+(e==="{"?"&#x7B;":"&#x7D;")+"</mo>"}
+const st=i;
+while(alnum(src[i])&&!digit(src[i]))i++;
+const n=src.slice(st,i);
+if(SIMPLE[n])return SIMPLE[n];
+const arged=["frac","sqrt","overline","dot","text","mathbb","left","right"].indexOf(n)>=0;
+if(!arged||(!full))bad("has a command outside the subset");
+if(n==="frac"){const a=group();return"<mfrac>"+a+group()+"</mfrac>"}
+if(n==="sqrt"){
+let idx=null;
+if(src[i]==="["){i++;enter();idx="<mrow>"+row(items(2))+"</mrow>";i++;d--}
+const g=group();
+return idx===null?"<msqrt>"+g+"</msqrt>":"<mroot>"+g+idx+"</mroot>"}
+if(n==="overline")return'<mover accent="true">'+group()+"<mo>&#xAF;</mo></mover>";
+if(n==="dot")return'<mover accent="true">'+group()+"<mo>&#x2D9;</mo></mover>";
+if(n==="text"){
+if(src[i]!=="{")bad("needs {");
+const a=++i;
+while(src[i]!=="}"){
+if(src[i]===undefined)bad("is unbalanced");
+if(src[i]==="{"||src[i]==="\\")bad("has { or \\ in \\text");
+i++}
+return"<mtext>"+src.slice(a,i++).replace(/[<>&]/g,x=>"&#"+x.charCodeAt(0)+";")+"</mtext>"}
+if(n==="mathbb"){
+if(src[i]!=="{"||!BB[src[i+1]]||src[i+2]!=="}")bad("\\mathbb takes N, Z, Q or R");
+const r="<mi>"+BB[src[i+1]]+"</mi>";i+=3;return r}
+const w=n==="left"?"(":")";
+if(src[i]!==w)bad("\\"+n+" needs "+w);
+i++;return"<mo>"+w+"</mo>"}
+const res=items(0),m=block?'<math display="block">':"<math>";
+if(!res.some(x=>typeof x!="string"))return m+row(res)+"</math>";
+const rows=[[[]]];
+for(const x of res){
+if(x===NL)rows.push([[]]);else if(x===AMP)rows[rows.length-1].push([]);else rows[rows.length-1][rows[rows.length-1].length-1].push(x)}
+while(rows.length>1&&rows[rows.length-1].every(c=>!c.length))rows.pop();
+return m+"<mtable>"+rows.map(r=>"<mtr>"+r.map(c=>"<mtd><mrow>"+c.join("")+"</mrow></mtd>").join("")+"</mtr>").join("")+"</mtable></math>"}
+/*@END*/
+function openPayload(p,k){
+const R={},B=new Uint8Array(p.length);
+for(let j=128;j<160;j++)R[T.decode(new Uint8Array([j]))]=j;
+for(let j=0;j<p.length;j++){const c=p.charCodeAt(j),b=c<256?c:R[p[j]];if(b===undefined)throw new Error("character "+j+" is not windows-1252");B[j]=b^k}
+return B}
+function parseContainer(B){
+let o=0;
+const bad=w=>{throw new Error("container "+w)},
+v=()=>{let r=0,s=0,b,t=0;do{if(o>=B.length||t++>9)bad("header is damaged");b=B[o++];r+=(b&127)*2**s;s+=7}while(b&128);return r},
+cut=n=>{if(o+n>B.length)bad("is truncated");return B.subarray(o,o+=n)};
+if(B[0]!==242)bad("is not of this version");
+const mode=B[1];
+if(mode!==0&&mode!==2)bad("mode is unknown");
+o=2;
+const W=v(),tl=v(),bl=v(),dl=mode?v():0,hl=mode?v():0,nf=v(),np=v(),L=[];
+if(nf+np>B.length)bad("is truncated");
+for(let j=0;j<nf+np;j++)L.push(v());
+const wasm=cut(W),text=cut(tl),bits=cut(bl),drawings=cut(dl),headers=cut(hl),I=L.map(cut);
+if(o!==B.length)bad("has bytes at the end");
+return{mode,wasm,text,bits,drawings,headers,figs:I.slice(0,nf),pngs:I.slice(nf)}}
+const gz=(b,f)=>new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(f))).arrayBuffer().then(a=>new Uint8Array(a));
+const decodeText=c=>c.mode?carried.text(c):gz(c.text,"gzip");
+function sections(t){
+const s=new TextDecoder("utf-8",{fatal:true}).decode(t);
+return s?s.split("\0").map(x=>{const k=x.indexOf("\x01");return{title:x.slice(0,k),body:x.slice(k+1)}}):[]}
+/*@CARRIED*/
+const carried=(()=>{
+let M;
+const inst=async c=>(M||(M=await WebAssembly.compile(await gz(c.wasm,"deflate-raw"))),(await WebAssembly.instantiate(M)).exports),
+put=(X,b)=>{const p=X.alloc(b.length);new Uint8Array(X.memory.buffer,p,b.length).set(b);return p},
+len=(X,q)=>new DataView(X.memory.buffer).getUint32(q,true),
+stream=async(c,b,begin,next)=>{
+const X=await inst(c),p=put(X,b),q=X.alloc(4),n=X[begin](p,b.length);
+if(n<0)throw new Error("decoder error "+-n);
+return{n,next(){
+const r=X[next](q),k=len(X,q);
+if(!r){if(k)throw new Error("decoder error "+k);return null}
+const o=new Uint8Array(X.memory.buffer,r,k).slice();
+X.dealloc(r,k);return o}}};
+return{
+text:async(c,b)=>{
+const X=await inst(c),p=put(X,b||c.text),q=X.alloc(4),r=X.decode(p,(b||c.text).length,q),n=len(X,q);
+if(!r)throw new Error("decoder error "+n);
+return new Uint8Array(X.memory.buffer,r,n).slice()},
+bmps:c=>stream(c,c.bits,"bitmaps_begin","bitmaps_next"),
+drawings:c=>stream(c,c.drawings,"drawings_begin","drawings_next")}})();
+/*@END*/
+function refs(body){
+return body.split("\n\n").map(p=>{
+const o=[];
+p.split("\uFFFC").forEach((t,j)=>{
+if(j){
+const m=/^(?:([FmM])(\d+);|([xX])([^\x03]*)\x03)/.exec(t);
+if(!m)throw new Error("bad reference in the text");
+o.push(m[1]?{k:m[1],n:+m[2]}:{k:m[3],x:m[4]});
+t=t.slice(m[0].length)}
+if(t)o.push(t)});
+return o})}
+const kind=(b,f)=>f?(b[0]===66?"bmp":b[0]===137?"png":"avif"):"png";
+function url(b,t){let s="";for(let j=0;j<b.length;j+=8192)s+=String.fromCharCode.apply(null,b.subarray(j,j+8192));return"data:image/"+t+";base64,"+btoa(s)}
+const blob=(b,t)=>URL.createObjectURL(new Blob([b],{type:"image/"+t}));
+function mathOk(){
+const e=document.createElement("div");
+e.innerHTML='<math><mspace height="23px" width="77px"></mspace></math>';
+e.style.position="absolute";document.body.appendChild(e);
+const r=e.firstChild.firstChild.getBoundingClientRect().height>=20;
+e.remove();return r}
+function miss(t){const s=document.createElement("span");s.className="miss";s.textContent=t;return s}
+function show(el,sec,c,U,W,ok){
+el.textContent="";
+const h=document.createElement("h2");
+h.textContent=sec.title;el.appendChild(h);
+for(const para of refs(sec.body)){
+const p=document.createElement("p");
+for(const x of para){
+if(typeof x=="string"){p.appendChild(document.createTextNode(x));continue}
+if(x.x!==undefined){
+const e=document.createElement(x.k=="X"?"div":"span");e.className="x";
+try{if(!ok)throw 0;e.innerHTML=mathml(x.x,x.k=="X")}catch(_){e.textContent="";const q=document.createElement("code");q.textContent=x.x;e.appendChild(q)}
+p.appendChild(e);continue}
+const f=x.k=="F",u=(f?"F":"P")+x.n,b=c.mode?0:f?c.figs[x.n]:c.pngs[x.n],im=document.createElement("img");
+im.alt=f?"figure":"formula";im.className=f?"f":x.k;
+im.onerror=()=>im.replaceWith(miss("[picture "+u+" cannot be shown]"));
+if(U[u])im.src=U[u];
+else if(b)im.src=U[u]=url(b,kind(b,f));
+else if(c.mode)(W[u]=W[u]||[]).push(im);
+else{p.appendChild(miss("[picture "+x.k+x.n+" missing]"));continue}
+p.appendChild(im)}
+el.appendChild(p)}}
+function bytes(h,d){const o=new Uint8Array(h.length+d.length);o.set(h);o.set(d,h.length);return o}
+function splitHeaders(s){
+const o=[];
+for(let i=0;i<s.length;){
+let n=0,k=0,b;
+do{if(i>=s.length)throw new Error("header stream is damaged");b=s[i++];n+=(b&127)*2**k;k+=7}while(b&128);
+if(i+n>s.length)throw new Error("header stream is damaged");
+o.push(s.subarray(i,i+n));i+=n}
+return o}
+function background(c,U,W){
+const set=(u,url)=>{U[u]=url;for(const im of W[u]||[])im.src=url;delete W[u]},
+gone=has=>{for(const u in W)if(has(u)){for(const im of W[u])im.replaceWith(miss("[picture "+u+" cannot be shown]"));delete W[u]}},
+empty=[],avif=[];
+c.figs.forEach((b,i)=>(b.length?avif:empty).push(i));
+const dr=new Set(empty),isF=(u,d)=>u[0]=="F"&&dr.has(+u.slice(1))==d,
+chains=[];
+if(c.bits.length)chains.push({has:u=>u[0]=="P",open:()=>carried.bmps(c),each:(b,i)=>set("P"+i,blob(b,"bmp"))});
+if(c.drawings.length)chains.push({has:u=>isF(u,true),open:()=>carried.drawings(c),each:(b,i)=>set("F"+empty[i],blob(b,"bmp"))});
+if(c.headers.length)chains.push({has:u=>isF(u,false),open:async()=>{
+const hs=splitHeaders(await carried.text(c,c.headers));let a=0;
+return{next(){return a>=hs.length||a>=avif.length?null:bytes(hs[a],c.figs[avif[a++]])}}},
+each:(b,i)=>set("F"+avif[i],url(b,"avif"))});
+const live=chains.length;
+let opened=0;
+const ready=()=>{if(++opened==live)tick()};
+chains.forEach(ch=>{ch.open().then(s=>{ch.s=s;ch.i=0;ready()},e=>{ch.done=1;gone(ch.has);ready()})});
+function tick(){
+const t=performance.now();let more=0;
+for(const ch of chains){
+if(ch.done)continue;
+try{
+do{const b=ch.s.next();if(!b){ch.done=1;ch.s=null;gone(ch.has);break}ch.each(b,ch.i++)}while(performance.now()-t<12)
+}catch(e){ch.done=1;ch.s=null;gone(ch.has)}
+if(!ch.done)more=1}
+if(more)setTimeout(tick,0)}}
+if(typeof module!=="undefined")module.exports={openPayload,parseContainer,decodeText,sections,mathml,refs,splitHeaders,background,P,K,carried:typeof carried=="undefined"?null:carried};
+else(async()=>{
+const n=document.getElementById("n"),m=document.getElementById("m"),U={},W={};
+try{
+const c=parseContainer(openPayload(P,K)),S=sections(await decodeText(c)),ok=mathOk();
+n.textContent="";
+S.forEach(sec=>{
+const b=document.createElement("button");
+b.textContent=sec.title;
+b.onclick=()=>{
+for(const o of n.children)o.removeAttribute("aria-current");
+b.setAttribute("aria-current","true");
+try{show(m,sec,c,U,W,ok)}catch(e){m.textContent="";const d=document.createElement("div");d.className="err";d.textContent='"'+sec.title+'" could not be shown: '+e.message;m.appendChild(d)}
+m.scrollTop=0};
+n.appendChild(b)});
+if(n.firstChild)n.firstChild.click();
+if(c.mode)setTimeout(()=>background(c,U,W),0)
+}catch(e){n.textContent="";const d=document.createElement("div");d.className="err";d.textContent="This disk could not be opened: "+e.message+". It needs Chrome or Edge 109, or Firefox 113, or newer.";n.appendChild(d)}
+})();
+</script>

@@ -17,6 +17,7 @@ use crate::{img, page};
 
 pub const USAGE: &str = "usage: flopdy read <DATA.FLP> [<out.html>]";
 const OPEN_TEMPLATE: &str = include_str!("../../../reader/open.html");
+const OPEN3_TEMPLATE: &str = include_str!("../../../reader/open3.html");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
@@ -28,14 +29,41 @@ pub enum ReadError {
     Text(flopdy_codec::CodecError),
     #[error("damaged bitmap stream: {0}")]
     Bitmaps(flopdy_codec::CodecError),
+    #[error("damaged Drawing stream: {0}")]
+    Drawings(flopdy_codec::CodecError),
+    #[error("damaged picture parts: {0}")]
+    Pictures(&'static str),
     #[error(transparent)]
     Page(#[from] page::PageError),
 }
 
-/// The page for the contents of a `DATA.FLP`.
-pub fn convert(data: &[u8], open_template: &str) -> Result<Vec<u8>, ReadError> {
+/// The Figures of a mode 2 container as a page shows them: Drawings as 4-bit BMP, AVIF joined
+/// from the Header stream and the Picture data.
+fn pictures_figures(p: &Parts) -> Result<Vec<Vec<u8>>, ReadError> {
+    let drawn = flopdy_codec::drawing::decode(&p.drawings).map_err(ReadError::Drawings)?;
+    let heads = if p.headers.is_empty() {
+        Vec::new()
+    } else {
+        let raw = flopdy_codec::decode(&p.headers).map_err(ReadError::Text)?;
+        img::split_header_stream(&raw).ok_or(ReadError::Pictures("header stream"))?.into_iter().map(<[u8]>::to_vec).collect()
+    };
+    let (mut drawn, mut heads) = (drawn.iter(), heads.iter());
+    p.figures
+        .iter()
+        .map(|f| {
+            if f.is_empty() {
+                drawn.next().map(flopdy_codec::drawing::to_bmp).ok_or(ReadError::Pictures("fewer Drawings than Figures"))
+            } else {
+                heads.next().map(|h| [&h[..], f].concat()).ok_or(ReadError::Pictures("fewer headers than AVIF Figures"))
+            }
+        })
+        .collect()
+}
+
+/// The page for the contents of a `DATA.FLP` (`2c`, or `3c` with `open3_template`).
+pub fn convert(data: &[u8], open_template: &str, open3_template: &str) -> Result<Vec<u8>, ReadError> {
     let p = container::parse(data)?;
-    if p.mode != Mode::Codec || !p.wasm.is_empty() {
+    if p.mode == Mode::Browser || !p.wasm.is_empty() {
         return Err(ReadError::NotDataFlp);
     }
     let stream = flopdy_codec::decode(&p.text).map_err(ReadError::Text)?;
@@ -44,14 +72,17 @@ pub fn convert(data: &[u8], open_template: &str) -> Result<Vec<u8>, ReadError> {
     let quick = zopfli::Options { iteration_count: std::num::NonZeroU64::new(1).expect("one"), ..Default::default() };
     zopfli::compress(quick, zopfli::Format::Gzip, &stream[..], &mut gz).expect("writing to a Vec cannot fail");
     let parts = Parts {
+        drawings: vec![],
+        headers: vec![],
         mode: Mode::Browser,
         wasm: Vec::new(),
         text: gz,
         bits: Vec::new(),
-        figures: p.figures,
+        figures: if p.mode == Mode::Pictures { pictures_figures(&p)? } else { p.figures },
         pngs: bitmaps.iter().map(img::png1_stored).collect(),
     };
-    Ok(page::build_page(open_template, &container::build(&parts), false)?)
+    let template = if p.mode == Mode::Pictures { open3_template } else { open_template };
+    Ok(page::build_page(template, &container::build(&parts), false)?)
 }
 
 /// `args` are the arguments after `read`. Returns the exit code.
@@ -69,7 +100,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             return 1;
         }
     };
-    let page = match convert(&data, OPEN_TEMPLATE) {
+    let page = match convert(&data, OPEN_TEMPLATE, OPEN3_TEMPLATE) {
         Ok(p) => p,
         Err(e) => {
             let _ = writeln!(err, "{}: {e}", src.display());
@@ -110,6 +141,8 @@ mod tests {
         ])
         .unwrap();
         let parts = Parts {
+        drawings: vec![],
+        headers: vec![],
             mode: Mode::Codec,
             wasm: vec![],
             text: flopdy_codec::encode(&stream),
@@ -139,7 +172,7 @@ mod tests {
         // Feature: self-opening-disk, Property 12: Carried words are the ingested words (2c through read)
         use std::io::Read;
         let (data, stream) = data_flp();
-        let page = convert(&data, OPEN_TEMPLATE).unwrap();
+        let page = convert(&data, OPEN_TEMPLATE, OPEN3_TEMPLATE).unwrap();
         assert!(!String::from_utf8_lossy(&page).contains("WebAssembly"), "no decoder code in the page");
         let parts = container::parse(&page::read_payload(&page)).unwrap();
         assert_eq!(parts.mode, Mode::Browser);
@@ -223,6 +256,31 @@ mod tests {
         assert!(dest.is_file());
     }
 
+    #[test]
+    fn read_3c_joins_avif_and_turns_drawings_into_bmp() {
+        use flopdy_codec::drawing::Drawing;
+        let d = Drawing { w: 6, h: 3, palette: vec![[255, 255, 255], [0, 0, 0]], px: (0..18).map(|i| (i % 4 == 0) as u8).collect() };
+        let avif = [&b"\0\0\0\x0cftypavif"[..], b"\0\0\0\x0fmdat", b"DATA"].concat();
+        let h = img::avif_header_len(&avif);
+        let text = "Fig \u{FFFC} then \u{FFFC}.".to_string();
+        let stream = build_text_stream(&[StreamSection { title: "T", text: &text, refs: vec![Ref::Figure(0), Ref::Figure(1)] }]).unwrap();
+        let parts = Parts {
+            mode: Mode::Pictures,
+            wasm: vec![],
+            text: flopdy_codec::encode(&stream),
+            bits: flopdy_codec::bitmap::encode(&[]),
+            drawings: flopdy_codec::drawing::encode(std::slice::from_ref(&d)),
+            headers: flopdy_codec::encode(&img::header_stream(&[&avif[..h]])),
+            figures: vec![vec![], avif[h..].to_vec()],
+            pngs: vec![],
+        };
+        let page = convert(&build(&parts), OPEN_TEMPLATE, OPEN3_TEMPLATE).unwrap();
+        let got = container::parse(&page::read_payload(&page)).unwrap();
+        assert_eq!(got.mode, Mode::Browser);
+        assert_eq!(got.figures, vec![flopdy_codec::drawing::to_bmp(&d), avif]);
+        assert!(String::from_utf8_lossy(&page).contains("background"), "the page is made from open3.html");
+    }
+
     /// Real data: where does `flopdy read` spend its time? Needs `target/tmp/x/DATA.FLP`
     /// (extracted from a `2c` image). `-- --ignored --nocapture`.
     #[test]
@@ -248,7 +306,7 @@ mod tests {
         zopfli::compress(quick, zopfli::Format::Gzip, &stream[..], &mut gz).unwrap();
         eprintln!("gzip {:?} ({} bytes)", t.elapsed(), gz.len());
         let t = Instant::now();
-        convert(&data, OPEN_TEMPLATE).unwrap();
+        convert(&data, OPEN_TEMPLATE, OPEN3_TEMPLATE).unwrap();
         eprintln!("whole convert {:?}", t.elapsed());
     }
 }

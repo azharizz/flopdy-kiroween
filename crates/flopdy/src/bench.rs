@@ -13,7 +13,9 @@ use crate::pack::{self, Assets, Budget, Pack, BUDGET_R00, BUDGET_R10, PIPELINES}
 pub const USAGE: &str = "usage: flopdy bench <extracted-dir> <out-dir> [pipeline]";
 const TEMPLATE: &str = include_str!("../../../reader/builtin.html");
 const OPEN_TEMPLATE: &str = include_str!("../../../reader/open.html");
-const READER_WASM: &[u8] = include_bytes!("../../../reader/reader.wasm");
+const OPEN3_TEMPLATE: &str = include_str!("../../../reader/open3.html");
+const READER_WASM: &[u8] = include_bytes!("../../../reader/reader-it2.wasm");
+const READER3_WASM: &[u8] = include_bytes!("../../../reader/reader.wasm");
 const FORMULA_CACHE: &str = include_str!("../../../formulas/gr10-maths.tsv");
 
 pub const COLUMNS: [&str; 11] = [
@@ -222,7 +224,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             return 1;
         }
     };
-    let assets = Assets { builtin_template: TEMPLATE, open_template: OPEN_TEMPLATE, reader_wasm: READER_WASM, formulas: &formulas };
+    let assets = Assets { builtin_template: TEMPLATE, open_template: OPEN_TEMPLATE, open3_template: OPEN3_TEMPLATE, reader_wasm: READER_WASM, reader3_wasm: READER3_WASM, formulas: &formulas };
     let mut rows = Vec::new();
     for (kind, name) in [(DiskKind::Science, "science"), (DiskKind::Maths, "maths")] {
         match run_disk(extracted, outdir, pipeline, kind, name, &enc, &assets) {

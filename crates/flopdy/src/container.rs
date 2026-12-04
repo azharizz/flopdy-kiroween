@@ -6,6 +6,10 @@
 //! varint n_figures | varint n_pngs | varint len[i] for n_figures + n_pngs
 //! bytes: wasm | text | bits | figure_0.. | png_0..
 //! ```
+//! Mode 2 (Iteration 3) adds `varint drawings_len, varint headers_len` after `bits_len` and
+//! the two parts after `bits`; a figure of length 0 is "the next Drawing" of the Drawing stream;
+//! every other figure is the Picture data of an AVIF whose header is the next entry of the
+//! Header stream. Modes 0 and 1 are written as before.
 //! Text_Stream: for each Section `title U+0001 body`, Sections separated by
 //! U+0000. In the body every U+FFFC marker is followed by one Ref_Token:
 //! `F<id>;` `m<id>;` `M<id>;` or `x<latex>U+0003` `X<latex>U+0003`.
@@ -23,6 +27,8 @@ pub enum Mode {
     Browser = 0,
     /// Text as Codec stream, Formula pictures as one Bitmap_Stream.
     Codec = 1,
+    /// Codec text and bitmaps, Drawings, and AVIF Figures split into header and Picture data.
+    Pictures = 2,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +37,9 @@ pub struct Parts {
     pub wasm: Vec<u8>,
     pub text: Vec<u8>,
     pub bits: Vec<u8>,
+    /// Drawing stream and Header stream (mode 2 only, else empty).
+    pub drawings: Vec<u8>,
+    pub headers: Vec<u8>,
     pub figures: Vec<Vec<u8>>,
     pub pngs: Vec<Vec<u8>>,
 }
@@ -80,7 +89,14 @@ fn get_varint(data: &[u8], at: &mut usize) -> Result<usize, ContainerError> {
 
 pub fn build(p: &Parts) -> Vec<u8> {
     let mut o = vec![MAGIC, p.mode as u8];
-    for n in [p.wasm.len(), p.text.len(), p.bits.len(), p.figures.len(), p.pngs.len()] {
+    for n in [p.wasm.len(), p.text.len(), p.bits.len()] {
+        put_varint(&mut o, n);
+    }
+    if p.mode == Mode::Pictures {
+        put_varint(&mut o, p.drawings.len());
+        put_varint(&mut o, p.headers.len());
+    }
+    for n in [p.figures.len(), p.pngs.len()] {
         put_varint(&mut o, n);
     }
     for f in p.figures.iter().chain(&p.pngs) {
@@ -88,6 +104,10 @@ pub fn build(p: &Parts) -> Vec<u8> {
     }
     for part in [&p.wasm, &p.text, &p.bits] {
         o.extend_from_slice(part);
+    }
+    if p.mode == Mode::Pictures {
+        o.extend_from_slice(&p.drawings);
+        o.extend_from_slice(&p.headers);
     }
     for f in p.figures.iter().chain(&p.pngs) {
         o.extend_from_slice(f);
@@ -102,16 +122,21 @@ pub fn parse(data: &[u8]) -> Result<Parts, ContainerError> {
     let mode = match data.get(1) {
         Some(0) => Mode::Browser,
         Some(1) => Mode::Codec,
+        Some(2) => Mode::Pictures,
         Some(&m) => return Err(ContainerError::BadMode(m)),
         None => return Err(ContainerError::Truncated),
     };
     let mut at = 2;
-    let mut h = [0usize; 5];
-    for v in &mut h {
+    let mut h = [0usize; 7];
+    for (i, v) in h.iter_mut().enumerate() {
+        // the two Iteration 3 lengths sit only in mode 2, after the bits length
+        if mode != Mode::Pictures && (3..5).contains(&i) {
+            continue;
+        }
         *v = get_varint(data, &mut at)?;
     }
-    let [wasm_len, text_len, bits_len, n_fig, n_png] = h;
-    if mode == Mode::Browser && bits_len > 0 || mode == Mode::Codec && n_png > 0 {
+    let [wasm_len, text_len, bits_len, drawings_len, headers_len, n_fig, n_png] = h;
+    if mode == Mode::Browser && bits_len > 0 || mode != Mode::Browser && n_png > 0 {
         return Err(ContainerError::WrongMode);
     }
     // every length varint takes at least one byte: bound the count before any allocation
@@ -132,6 +157,8 @@ pub fn parse(data: &[u8]) -> Result<Parts, ContainerError> {
     let wasm = take(wasm_len)?;
     let text = take(text_len)?;
     let bits = take(bits_len)?;
+    let drawings = take(drawings_len)?;
+    let headers = take(headers_len)?;
     let mut figures = Vec::with_capacity(n_fig);
     let mut pngs = Vec::with_capacity(n_png);
     for (i, &l) in lens.iter().enumerate() {
@@ -145,7 +172,7 @@ pub fn parse(data: &[u8]) -> Result<Parts, ContainerError> {
     if at != data.len() {
         return Err(ContainerError::Trailing);
     }
-    Ok(Parts { mode, wasm, text, bits, figures, pngs })
+    Ok(Parts { mode, wasm, text, bits, drawings, headers, figures, pngs })
 }
 
 // ---------- Text_Stream ----------
@@ -300,9 +327,9 @@ mod tests {
          prop::collection::vec(any::<u8>(), 0..80), blobs(), blobs())
             .prop_map(|(codec, wasm, text, bits, figures, pngs)| {
                 if codec {
-                    Parts { mode: Mode::Codec, wasm, text, bits, figures, pngs: vec![] }
+                    Parts { mode: Mode::Codec, wasm, text, bits, drawings: vec![], headers: vec![], figures, pngs: vec![] }
                 } else {
-                    Parts { mode: Mode::Browser, wasm, text, bits: vec![], figures, pngs }
+                    Parts { mode: Mode::Browser, wasm, text, bits: vec![], drawings: vec![], headers: vec![], figures, pngs }
                 }
             })
     }
@@ -358,14 +385,14 @@ mod tests {
 
     #[test]
     fn container_known_layout() {
-        let p = Parts { mode: Mode::Codec, wasm: vec![], text: vec![9, 8], bits: vec![7], figures: vec![vec![1, 2, 3]], pngs: vec![] };
+        let p = Parts { mode: Mode::Codec, drawings: vec![], headers: vec![], wasm: vec![], text: vec![9, 8], bits: vec![7], figures: vec![vec![1, 2, 3]], pngs: vec![] };
         assert_eq!(build(&p), vec![0xF2, 1, 0, 2, 1, 1, 0, 3, 9, 8, 7, 1, 2, 3]);
     }
 
     #[test]
     fn container_rejections() {
         assert_eq!(parse(&[0xF1, 0]), Err(ContainerError::BadMagic));
-        assert_eq!(parse(&[0xF2, 2, 0, 0, 0, 0, 0]), Err(ContainerError::BadMode(2)));
+        assert_eq!(parse(&[0xF2, 3, 0, 0, 0, 0, 0]), Err(ContainerError::BadMode(3)));
         assert_eq!(parse(&[0xF2, 0, 5, 0, 0, 0, 0]), Err(ContainerError::Truncated));
         assert_eq!(parse(&[0xF2, 0, 0, 0, 0, 0, 0, 1]), Err(ContainerError::Trailing));
         assert_eq!(parse(&[0xF2, 0, 0, 0, 1, 0, 0]), Err(ContainerError::WrongMode));
@@ -463,5 +490,31 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "{failed:?}");
+    }
+
+    #[test]
+    fn container_mode_2_round_trip_and_rejection() {
+        let p = Parts {
+            mode: Mode::Pictures,
+            wasm: vec![1, 2],
+            text: vec![9, 8],
+            bits: vec![7],
+            drawings: vec![5, 5, 5],
+            headers: vec![4, 4],
+            figures: vec![vec![], vec![1, 2, 3], vec![]],
+            pngs: vec![],
+        };
+        let b = build(&p);
+        assert_eq!(parse(&b).unwrap(), p);
+        for n in 0..b.len() {
+            assert!(parse(&b[..n]).is_err(), "prefix {n}");
+        }
+        // modes 0 and 1 keep their layout: no Iteration 3 lengths
+        let old = Parts { mode: Mode::Codec, drawings: vec![], headers: vec![], figures: vec![vec![3]], ..p.clone() };
+        assert_eq!(&build(&old)[..6], &[MAGIC, 1, 2, 2, 1, 1]);
+        // a mode 2 container with PNGs is refused
+        let bad = Parts { pngs: vec![vec![1]], ..p };
+        assert_eq!(parse(&build(&bad)), Err(ContainerError::WrongMode));
+        assert_eq!(parse(&[MAGIC, 3]), Err(ContainerError::BadMode(3)));
     }
 }

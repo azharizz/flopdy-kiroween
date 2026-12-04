@@ -66,6 +66,96 @@ pub unsafe extern "C" fn decode_bitmaps(ptr: *const u8, len: usize, out_len: *mu
     give(decode_bitmaps_slice(input), out_len)
 }
 
+// ---------- incremental decoders (Iteration 3) ----------
+//
+// One stream per WASM instance: the page makes a new instance for each stream and drops it
+// when the stream is done, so its memory is returned. The input bytes must stay allocated
+// (not `dealloc`ed) until the last `*_next` call.
+
+use flopdy_codec::bitmap::BitmapDecoder;
+use flopdy_codec::drawing::DrawingDecoder;
+
+static mut BITMAPS: Option<BitmapDecoder<'static>> = None;
+static mut DRAWINGS: Option<DrawingDecoder<'static>> = None;
+
+/// Gives one BMP file, or null: `*out_len == 0` at the end of the stream, else the error code.
+fn give_item(r: Result<Option<Vec<u8>>, CodecError>, out_len: *mut usize) -> *mut u8 {
+    match r {
+        Ok(Some(v)) => give(Ok(v), out_len),
+        Ok(None) => {
+            unsafe { *out_len = 0 };
+            std::ptr::null_mut()
+        }
+        Err(e) => give(Err(e), out_len),
+    }
+}
+
+/// Starts the Bitmap_Stream at `ptr`. Returns the number of pictures, or minus the error code.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes that stay allocated until the stream is done.
+#[no_mangle]
+pub unsafe extern "C" fn bitmaps_begin(ptr: *const u8, len: usize) -> i32 {
+    let input: &'static [u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) };
+    match BitmapDecoder::new(input) {
+        Ok(d) => {
+            let n = d.len() as i32;
+            *std::ptr::addr_of_mut!(BITMAPS) = Some(d);
+            n
+        }
+        Err(e) => -(e.code() as i32),
+    }
+}
+
+/// The next picture as a 1-bit BMP file (free it with `dealloc`).
+///
+/// # Safety
+/// `out_len` must point to a writable `usize`.
+#[no_mangle]
+pub unsafe extern "C" fn bitmaps_next(out_len: *mut usize) -> *mut u8 {
+    let d = &mut *std::ptr::addr_of_mut!(BITMAPS);
+    give_item(
+        match d.as_mut() {
+            Some(d) => d.next_bitmap().map(|o| o.map(|b| flopdy_codec::bitmap::to_bmp(&b))),
+            None => Ok(None),
+        },
+        out_len,
+    )
+}
+
+/// Starts the Drawing stream at `ptr`. Returns the number of Drawings, or minus the error code.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes that stay allocated until the stream is done.
+#[no_mangle]
+pub unsafe extern "C" fn drawings_begin(ptr: *const u8, len: usize) -> i32 {
+    let input: &'static [u8] = if len == 0 { &[] } else { std::slice::from_raw_parts(ptr, len) };
+    match DrawingDecoder::new(input) {
+        Ok(d) => {
+            let n = d.len() as i32;
+            *std::ptr::addr_of_mut!(DRAWINGS) = Some(d);
+            n
+        }
+        Err(e) => -(e.code() as i32),
+    }
+}
+
+/// The next Drawing as a 4-bit BMP file (free it with `dealloc`).
+///
+/// # Safety
+/// `out_len` must point to a writable `usize`.
+#[no_mangle]
+pub unsafe extern "C" fn drawings_next(out_len: *mut usize) -> *mut u8 {
+    let d = &mut *std::ptr::addr_of_mut!(DRAWINGS);
+    give_item(
+        match d.as_mut() {
+            Some(d) => d.next_drawing().map(|o| o.map(|b| flopdy_codec::drawing::to_bmp(&b))),
+            None => Ok(None),
+        },
+        out_len,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +248,39 @@ mod tests {
             assert!(r.is_null());
             assert_eq!(n, 5);
             dealloc(bad, 3);
+        }
+    }
+
+    #[test]
+    fn streams_give_one_bmp_at_a_time_then_null() {
+        use flopdy_codec::drawing::Drawing;
+        let ds = vec![
+            Drawing { w: 7, h: 5, palette: vec![[255; 3], [0; 3]], px: (0..35).map(|i| (i % 3 == 0) as u8).collect() },
+            Drawing { w: 3, h: 3, palette: vec![[255; 3], [9, 9, 9], [1, 2, 3]], px: vec![0, 1, 2, 2, 1, 0, 0, 0, 1] },
+        ];
+        let enc: &'static [u8] = Box::leak(flopdy_codec::drawing::encode(&ds).into_boxed_slice());
+        let bm = bitmaps();
+        let benc: &'static [u8] = Box::leak(flopdy_codec::bitmap::encode(&bm).into_boxed_slice());
+        unsafe {
+            let mut n = 0usize;
+            assert_eq!(drawings_begin(enc.as_ptr(), enc.len()), 2);
+            for d in &ds {
+                let p = drawings_next(&mut n);
+                assert_eq!(std::slice::from_raw_parts(p, n), &flopdy_codec::drawing::to_bmp(d)[..]);
+                dealloc(p, n);
+            }
+            assert!(drawings_next(&mut n).is_null());
+            assert_eq!(n, 0, "0 means the end, not an error");
+            assert_eq!(drawings_begin([9u8, 0, 0].as_ptr(), 3), -5);
+
+            assert_eq!(bitmaps_begin(benc.as_ptr(), benc.len()), 3);
+            for b in &bm {
+                let p = bitmaps_next(&mut n);
+                assert_eq!(std::slice::from_raw_parts(p, n), &flopdy_codec::bitmap::to_bmp(b)[..]);
+                dealloc(p, n);
+            }
+            assert!(bitmaps_next(&mut n).is_null());
+            assert_eq!(n, 0);
         }
     }
 }
